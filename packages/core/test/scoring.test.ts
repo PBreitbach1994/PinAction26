@@ -4,6 +4,7 @@ import {
   ALL_PINS,
   frameMarks,
   frameTotals,
+  gameStats,
   isGameComplete,
   isSplit,
   maxPossibleScore,
@@ -82,5 +83,30 @@ describe('scoring', () => {
     expect(isSplit([2, 4, 5, 8])).toBe(false);
     expect(isSplit([1, 7, 10])).toBe(false); // head pin standing: not a split
     expect(isSplit([10])).toBe(false);
+  });
+});
+
+describe('game stats', () => {
+  it('counts strikes, spares and opens', () => {
+    // X, 7/, 9-, X, X, X, 8/, 9/, X, X 8 1
+    const g = bowl([10, 7, 3, 9, 0, 10, 10, 10, 8, 2, 9, 1, 10, 10, 8, 1]);
+    const s = gameStats(g);
+    expect(s.score).toBe(212);
+    expect(s.strikes).toBe(6);
+    expect(s.spares).toBe(3);
+    expect(s.opens).toBe(1);
+    expect(s.strikePct).toBe(55); // 6 strikes from 11 first balls
+  });
+
+  it('counts splits and conversions', () => {
+    const g = newGame();
+    addRoll(g, ALL_PINS, [7, 10]);
+    addRoll(g, [7, 10], []);
+    addRoll(g, ALL_PINS, [4, 6]);
+    addRoll(g, [4, 6], [6]);
+    const s = gameStats(g);
+    expect(s.splits).toBe(2);
+    expect(s.splitsConverted).toBe(1);
+    expect(s.opens).toBe(1);
   });
 });

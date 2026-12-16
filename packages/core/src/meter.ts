@@ -100,6 +100,9 @@ export class TimingMeter {
   }
 }
 
+/** Fraction of a timing window that still counts as a perfect release. */
+const PERFECT = 0.4;
+
 export interface ReleaseQuality {
   /** Launch angle error in degrees (positive = outward). */
   launchErrorDeg: number;
@@ -114,14 +117,17 @@ export interface ReleaseQuality {
  * Early releases leave the ball out (outward), late ones pull it in.
  */
 export function releaseQuality(releaseError: number, accuracy: number): ReleaseQuality {
-  const window = 0.06 * accuracy; // meter units that count as "on time"
+  // With the default 1 s fall time, one window is 80 ms of timing.
+  const window = 0.08 * accuracy;
   const e = releaseError / window; // in windows
   const mag = Math.min(Math.abs(e), 4);
-  // Inside the perfect zone the miss is tiny; beyond it grows quickly.
-  const deg = mag <= 0.35 ? mag * 0.1 : 0.035 + (mag - 0.35) ** 1.4 * 0.55;
+  // Inside the perfect zone the miss is tiny; beyond it grows steadily. The
+  // worst release (4 windows) is ~1.3 degrees: about 15 boards at the pins,
+  // a badly pulled or pushed shot but not automatically a gutter ball.
+  const deg = mag <= PERFECT ? mag * 0.1 : PERFECT * 0.1 + (mag - PERFECT) * 0.35;
   const launchErrorDeg = Math.sign(e) * deg;
-  const revFactor = 1 - Math.min(0.35, Math.max(0, mag - 0.35) * 0.1);
-  const rating = mag <= 0.35 ? 'perfect' : mag <= 1 ? 'good' : e > 0 ? 'early' : 'late';
+  const revFactor = 1 - Math.min(0.3, Math.max(0, mag - PERFECT) * 0.08);
+  const rating = mag <= PERFECT ? 'perfect' : mag <= 1 ? 'good' : e > 0 ? 'early' : 'late';
   return { launchErrorDeg, revFactor, rating };
 }
 

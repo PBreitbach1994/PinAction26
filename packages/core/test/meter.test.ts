@@ -75,3 +75,10 @@ describe('release quality', () => {
     expect(powerToSpeed(0.5, [12, 20])).toBe(16);
   });
 });
+
+describe('release miss size', () => {
+  it('even the worst release is a bad shot, not an automatic gutter ball (≤ 1.5°)', () => {
+    expect(Math.abs(releaseQuality(-METER_OVERRUN, 0.8).launchErrorDeg)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(releaseQuality(1, 0.8).launchErrorDeg)).toBeLessThanOrEqual(1.5);
+  });
+});

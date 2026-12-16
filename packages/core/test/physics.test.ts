@@ -180,3 +180,23 @@ describe('oil', () => {
     expect(oilAt(g, boardToX(30), -10 * FT)).toBe(oilAt(before, boardToX(30), -10 * FT));
   });
 });
+
+describe('bowler styles', () => {
+  it("every style's default line on a fresh house shot gets near the pocket at 60% power", async () => {
+    const { BOWLER_STYLES, powerToSpeed } = await import('../src/index');
+    const sim = await makeSim();
+    for (const s of BOWLER_STYLES) {
+      const a = sim.simulateToPins({
+        hand: 'right',
+        ballId: s.id === 'straight' ? 'house-plastic' : 'hybrid-benchmark',
+        ...s.defaultAim,
+        speedMph: powerToSpeed(0.6, s.speedRange),
+        revRpm: s.revRate,
+        axisTiltDeg: s.axisTilt,
+        launchErrorDeg: 0,
+      });
+      expect(a.gutter, s.id).toBe(false);
+      expect(Math.abs(a.boardAtPins - 17.5), s.id).toBeLessThan(2.5);
+    }
+  });
+});

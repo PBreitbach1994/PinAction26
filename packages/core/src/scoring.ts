@@ -196,3 +196,53 @@ export function strikeStreak(game: PlayerGame): number {
   }
   return streak;
 }
+
+export interface GameStats {
+  score: number;
+  strikes: number;
+  spares: number;
+  /** Frames that ended without a mark. */
+  opens: number;
+  splits: number;
+  splitsConverted: number;
+  gutters: number;
+  /** Percentage of first balls that were strikes. */
+  strikePct: number;
+}
+
+/** Summary numbers for the results screen (and, later, career stats). */
+export function gameStats(game: PlayerGame): GameStats {
+  let strikes = 0;
+  let spares = 0;
+  let opens = 0;
+  let splits = 0;
+  let splitsConverted = 0;
+  let gutters = 0;
+  let firstBalls = 0;
+  game.frames.forEach((frame, f) => {
+    const marks = frameMarks(game, f);
+    marks.forEach((m, i) => {
+      const fresh = i === 0 || (f === 9 && frame.rolls[i - 1].standing.length === 0);
+      if (fresh) firstBalls++;
+      if (m.text === 'X') strikes++;
+      if (m.text === '/') {
+        spares++;
+        if (frame.rolls[i - 1]?.split) splitsConverted++;
+      }
+      if (frame.rolls[i].split) splits++;
+      if (frame.rolls[i].gutter) gutters++;
+    });
+    const complete = f < 9 ? frame.rolls.length === 2 || marks[0]?.text === 'X' : frame.rolls.length >= 2;
+    if (complete && !marks.slice(0, 2).some((m) => m.text === 'X' || m.text === '/')) opens++;
+  });
+  return {
+    score: totalScore(game),
+    strikes,
+    spares,
+    opens,
+    splits,
+    splitsConverted,
+    gutters,
+    strikePct: firstBalls ? Math.round((strikes / firstBalls) * 100) : 0,
+  };
+}
