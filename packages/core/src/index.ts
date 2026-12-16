@@ -7,3 +7,5 @@ export * from './throw';
 export * from './scoring';
 export * from './sim';
 export * from './lines';
+export * from './meter';
+export * from './session';
