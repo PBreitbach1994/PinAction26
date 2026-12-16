@@ -5,8 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
+    name: Typecheck, lint, unit tests, build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,14 +26,39 @@ jobs:
         run: npm run lint
       - name: Formatting
         run: npm run format:check
-      - name: Tests
+      - name: Unit tests
         run: npm test
       - name: Build
         run: npm run build
-  docker:
+
+  e2e:
+    name: Browser tests
     runs-on: ubuntu-latest
     needs: check
     steps:
       - uses: actions/checkout@v4
-      - name: Build Docker image
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: apps/client
+      - name: Run browser tests
+        run: npm run e2e
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
         run: docker build -t pinaction26:ci .
+      - name: Start container and check it serves the game
+        run: |
+          docker run -d --name pa26 -p 8080:8080 pinaction26:ci
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/healthz && break; sleep 1; done
+          curl -sf http://localhost:8080/ | grep -q '<title>PinAction26</title>'
+          curl -sI http://localhost:8080/ | grep -qi 'content-security-policy'

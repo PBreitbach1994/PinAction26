@@ -1,0 +1,9 @@
+# PinAction26. Run with: docker compose up -d --build
+# Phase 2 adds the game server and a PostgreSQL database here.
+services:
+  web:
+    build: .
+    image: pinaction26-web
+    restart: unless-stopped
+    ports:
+      - '8080:8080'
