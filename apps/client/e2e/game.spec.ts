@@ -1,13 +1,28 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function openGame(page: Page) {
+const SETTINGS_KEY = 'pinaction26.settings.v1';
+const SLOW = !!process.env.CI;
+
+/**
+ * Opens the game. Gameplay tests use the "low" graphics setting (no shadows
+ * or neighbouring lanes) so they stay fast on machines without a GPU; one
+ * test below checks the full-quality path. Only applies when nothing is
+ * stored yet, so tests that reload keep their own settings.
+ */
+async function openGame(page: Page, quality: 'low' | 'high' = 'low') {
+  await page.addInitScript(
+    ([key, q]) => {
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ quality: q }));
+    },
+    [SETTINGS_KEY, quality] as const,
+  );
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible({ timeout: SLOW ? 90_000 : 30_000 });
   return errors;
 }
 
@@ -21,8 +36,8 @@ async function bowl(page: Page) {
   await button.dispatchEvent('pointerdown');
 }
 
-test('loads to the menu without errors', async ({ page }) => {
-  const errors = await openGame(page);
+test('loads to the menu without errors at full graphics quality', async ({ page }) => {
+  const errors = await openGame(page, 'high');
   await expect(page.getByText('3D bowling with real lane physics')).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -39,7 +54,7 @@ test('bowls a ball and scores it', async ({ page }) => {
   await expect(async () => {
     const text = (await firstBall.textContent()) || (await secondBall.textContent());
     expect(text).toMatch(/^(X|-|[1-9])$/);
-  }).toPass({ timeout: 45_000 });
+  }).toPass({ timeout: SLOW ? 150_000 : 45_000 });
   // The ball-tracking readout (shown beside the lane on desktop, briefly on phones).
   await expect(page.locator('.panel.shot')).toContainText('mph');
   expect(errors).toEqual([]);
@@ -74,7 +89,7 @@ test('settings persist across reloads', async ({ page }) => {
   const sound = page.getByLabel('Sound effects');
   await sound.uncheck();
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible({ timeout: SLOW ? 90_000 : 30_000 });
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByLabel('Sound effects')).not.toBeChecked();
 });

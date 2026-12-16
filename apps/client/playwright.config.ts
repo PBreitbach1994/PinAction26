@@ -10,8 +10,12 @@ import { defineConfig, devices } from '@playwright/test';
 const external = process.env.PW_BASE_URL;
 export default defineConfig({
   testDir: 'e2e',
-  timeout: 90_000,
+  // CI machines render WebGL in software on a couple of cores: run one test
+  // at a time and allow for slow frames.
+  timeout: process.env.CI ? 240_000 : 90_000,
+  expect: { timeout: process.env.CI ? 20_000 : 5_000 },
   fullyParallel: false,
+  workers: process.env.CI ? 1 : undefined,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
