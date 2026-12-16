@@ -52,9 +52,13 @@ npm run tune
 
 ## Deploy
 
+On a Proxmox host, one command creates a CT and starts the game:
+
 ```bash
-docker compose up -d --build
+curl -fsSLO https://raw.githubusercontent.com/PBreitbach1994/PinAction26/main/deploy/proxmox/create-ct.sh
+bash create-ct.sh
 ```
 
-The game is served on port 8080. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-for running it on a Proxmox VM or LXC container behind a Cloudflare Tunnel.
+Anywhere else with Docker: `docker compose up -d --build` (port 8080). See
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for options and the Cloudflare
+Tunnel.

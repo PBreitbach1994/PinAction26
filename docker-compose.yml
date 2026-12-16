@@ -1,4 +1,6 @@
 # PinAction26. Run with: docker compose up -d --build
+# Add the Cloudflare Tunnel with: docker compose --profile tunnel up -d
+# (needs TUNNEL_TOKEN in a .env file next to this one).
 # Phase 2 adds the game server and a PostgreSQL database here.
 services:
   web:
@@ -6,4 +8,14 @@ services:
     image: pinaction26-web
     restart: unless-stopped
     ports:
-      - '8080:8080'
+      - '${PORT:-8080}:8080'
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - web
