@@ -1,0 +1,61 @@
+import { signal, effect } from '@preact/signals';
+import type { PlayerSetup } from '@pinaction/core';
+
+export type Quality = 'low' | 'high';
+
+export interface Settings {
+  sound: boolean;
+  volume: number; // 0..1
+  showOil: boolean;
+  showAimLine: boolean;
+  quality: Quality;
+  patternId: string;
+  players: PlayerSetup[];
+}
+
+const KEY = 'pinaction26.settings.v1';
+
+export const DEFAULT_SETTINGS: Settings = {
+  sound: true,
+  volume: 0.7,
+  showOil: false,
+  showAimLine: true,
+  quality: 'high',
+  patternId: 'house-40',
+  players: [{ name: 'Player 1', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false }],
+};
+
+/** Merges stored settings over the defaults, ignoring anything malformed. */
+export function parseSettings(raw: string | null): Settings {
+  if (!raw) return structuredClone(DEFAULT_SETTINGS);
+  try {
+    const data = JSON.parse(raw) as Partial<Settings>;
+    const merged = { ...structuredClone(DEFAULT_SETTINGS), ...data };
+    if (!Array.isArray(merged.players) || merged.players.length === 0) merged.players = structuredClone(DEFAULT_SETTINGS.players);
+    return merged;
+  } catch {
+    return structuredClone(DEFAULT_SETTINGS);
+  }
+}
+
+function load(): Settings {
+  try {
+    return parseSettings(localStorage.getItem(KEY));
+  } catch {
+    return structuredClone(DEFAULT_SETTINGS);
+  }
+}
+
+export const settings = signal<Settings>(load());
+
+effect(() => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings.value));
+  } catch {
+    // Storage can be unavailable (private mode); settings then last for the session.
+  }
+});
+
+export function updateSettings(patch: Partial<Settings>) {
+  settings.value = { ...settings.value, ...patch };
+}

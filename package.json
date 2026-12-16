@@ -12,13 +12,14 @@
     "dev": "npm run dev -w @pinaction/client",
     "build": "npm run build -w @pinaction/client",
     "preview": "npm run preview -w @pinaction/client",
-    "test": "npm run test -w @pinaction/core",
+    "test": "npm run test --workspaces --if-present",
     "typecheck": "tsc -p packages/core && tsc -p apps/client",
     "tune": "npx tsx packages/core/scripts/tune.ts",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build"
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
+    "e2e": "npm run e2e -w @pinaction/client"
   },
   "engines": {
     "node": ">=20"

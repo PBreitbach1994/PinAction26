@@ -1,0 +1,494 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  APPROACH_LENGTH,
+  ARROWS_DISTANCE,
+  BALL_RADIUS,
+  BOARDS,
+  FEET,
+  getBall,
+  GUTTER_DEPTH,
+  GUTTER_WIDTH,
+  HALF_WIDTH,
+  handBoardToX,
+  HEADPIN_Z,
+  IN,
+  LANE_WIDTH,
+  oilCoverage,
+  PIN_DECK_END_Z,
+  PIN_PROFILE_IN,
+  PIN_SPOTS,
+  PIT_DEPTH,
+  PIT_END_Z,
+  type BodyPose,
+  type Hand,
+  type OilGrid,
+  type Vec3,
+} from '@pinaction/core';
+import { approachTexture, ballTexture, LANE_TEX_LENGTH, laneTexture, maskingTexture, pinTexture } from './textures';
+import type { Quality } from '../settings';
+
+/** Distance between lane centres (lane + two gutters + capping). */
+const LANE_PITCH = LANE_WIDTH + 2 * GUTTER_WIDTH + 0.14;
+const NEIGHBOURS = 3;
+
+export type CameraMode = 'aim' | 'follow' | 'pins';
+
+/**
+ * Everything drawn in 3D. It holds no game state: each frame the controller
+ * passes in poses from the simulation.
+ */
+export class LaneScene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(50, 1, 0.05, 200);
+  private pins: THREE.Mesh[] = [];
+  private ball: THREE.Mesh;
+  private ballMaterial: THREE.MeshPhysicalMaterial;
+  private currentBallId = '';
+  private aimLine: THREE.Mesh;
+  private aimTarget: THREE.Mesh;
+  private trail: THREE.Mesh;
+  private oilMesh: THREE.Mesh;
+  private oilTexture: THREE.DataTexture;
+  private neighbours = new THREE.Group();
+  private sun: THREE.DirectionalLight;
+  private camPos = new THREE.Vector3(0, 1.5, 3);
+  private camLook = new THREE.Vector3(0, 0, -18);
+  private camMode: CameraMode = 'aim';
+  private aimX = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.55;
+    this.scene.background = new THREE.Color('#07080f');
+    this.scene.fog = new THREE.Fog('#07080f', 22, 45);
+
+    this.scene.add(new THREE.HemisphereLight('#bcc8ff', '#2a1a10', 0.45));
+    this.sun = new THREE.DirectionalLight('#fff3e0', 1.6);
+    this.sun.position.set(1.5, 6, HEADPIN_Z + 4);
+    this.sun.target.position.set(0, 0, HEADPIN_Z - 0.4);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = -1.6;
+    sc.right = 1.6;
+    sc.top = 2.2;
+    sc.bottom = -2.2;
+    sc.near = 1;
+    sc.far = 14;
+    this.sun.shadow.bias = -0.0004;
+    this.scene.add(this.sun, this.sun.target);
+    // Light along the lane.
+    for (let z = -2; z > HEADPIN_Z; z -= 5) {
+      const l = new THREE.PointLight('#ffe7c4', 2.2, 9, 1.6);
+      l.position.set(0, 2.6, z);
+      this.scene.add(l);
+    }
+    // Spot on the pin deck.
+    const spot = new THREE.SpotLight('#ffffff', 25, 7, 0.6, 0.5, 1.2);
+    spot.position.set(0, 2.2, HEADPIN_Z + 1.2);
+    spot.target.position.set(0, 0, HEADPIN_Z - 0.5);
+    this.scene.add(spot, spot.target);
+
+    this.scene.add(this.buildLane(true, 0));
+    for (let i = 1; i <= NEIGHBOURS; i++) {
+      for (const s of [-1, 1]) this.neighbours.add(this.buildLane(false, s * i));
+    }
+    this.scene.add(this.neighbours);
+    this.scene.add(this.buildRoom());
+
+    // Pins.
+    const pinGeo = pinGeometry();
+    const pinMat = new THREE.MeshPhysicalMaterial({ map: pinTexture(), roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.08 });
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Mesh(pinGeo, pinMat);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.visible = false;
+      this.pins.push(m);
+      this.scene.add(m);
+    }
+
+    // Ball.
+    this.ballMaterial = new THREE.MeshPhysicalMaterial({ roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 });
+    this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 48, 32), this.ballMaterial);
+    this.ball.castShadow = true;
+    this.scene.add(this.ball);
+
+    // Aim line (laydown -> target arrow -> down the lane) and a marker on the target board.
+    this.aimLine = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshBasicMaterial({
+        color: '#2de2e6',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.aimLine.renderOrder = 2;
+    this.aimTarget = new THREE.Mesh(
+      new THREE.RingGeometry(0.045, 0.07, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#2de2e6',
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.aimTarget.rotation.x = -Math.PI / 2;
+    this.aimTarget.renderOrder = 2;
+    this.scene.add(this.aimLine, this.aimTarget);
+
+    this.trail = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshBasicMaterial({
+        color: '#ff3d7f',
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.trail.renderOrder = 2;
+    this.scene.add(this.trail);
+
+    // Oil overlay: one texel per board per foot.
+    this.oilTexture = new THREE.DataTexture(new Uint8Array(BOARDS * FEET * 4), BOARDS, FEET, THREE.RGBAFormat);
+    this.oilTexture.magFilter = THREE.LinearFilter;
+    this.oilTexture.minFilter = THREE.LinearFilter;
+    const oilLen = FEET * 0.3048;
+    this.oilMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(LANE_WIDTH, oilLen),
+      new THREE.MeshBasicMaterial({ map: this.oilTexture, transparent: true, depthWrite: false }),
+    );
+    this.oilMesh.rotation.x = -Math.PI / 2;
+    this.oilMesh.position.set(0, 0.0015, -oilLen / 2);
+    this.oilMesh.visible = false;
+    this.scene.add(this.oilMesh);
+  }
+
+  private buildLane(active: boolean, offset: number): THREE.Group {
+    const group = new THREE.Group();
+    group.position.x = offset * LANE_PITCH;
+    const lane = new THREE.Mesh(
+      new THREE.PlaneGeometry(LANE_WIDTH, LANE_TEX_LENGTH),
+      new THREE.MeshPhysicalMaterial({ map: sharedLaneTexture(), roughness: 0.12, clearcoat: 0.8, clearcoatRoughness: 0.06 }),
+    );
+    lane.rotation.x = -Math.PI / 2;
+    lane.position.z = -LANE_TEX_LENGTH / 2;
+    lane.receiveShadow = true;
+    group.add(lane);
+
+    const approach = new THREE.Mesh(
+      new THREE.PlaneGeometry(LANE_WIDTH + 2 * GUTTER_WIDTH, APPROACH_LENGTH),
+      new THREE.MeshStandardMaterial({ map: sharedApproachTexture(), roughness: 0.35 }),
+    );
+    approach.rotation.x = -Math.PI / 2;
+    approach.position.z = APPROACH_LENGTH / 2;
+    approach.receiveShadow = true;
+    group.add(approach);
+
+    const metal = sharedGutterMaterial();
+    const gutterLen = -PIN_DECK_END_Z;
+    for (const s of [-1, 1]) {
+      // Half a cylinder lying along the lane, opening upwards. With rotation.x
+      // = +90 degrees a vertex at angle t lands at y = -r cos t, so the bottom
+      // half is t in [-90, 90] degrees. scale.z (local) flattens it in world y.
+      const gutter = new THREE.Mesh(
+        new THREE.CylinderGeometry(GUTTER_WIDTH / 2, GUTTER_WIDTH / 2, gutterLen, 24, 1, true, -Math.PI / 2, Math.PI),
+        metal,
+      );
+      gutter.rotation.x = Math.PI / 2;
+      gutter.scale.z = (GUTTER_DEPTH * 2) / GUTTER_WIDTH;
+      gutter.position.set(s * (HALF_WIDTH + GUTTER_WIDTH / 2), 0.0, -gutterLen / 2);
+      gutter.receiveShadow = true;
+      group.add(gutter);
+      // Capping between lanes.
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, gutterLen + APPROACH_LENGTH * 0), sharedCappingMaterial());
+      cap.position.set(s * (HALF_WIDTH + GUTTER_WIDTH + 0.07), 0.02, -gutterLen / 2);
+      group.add(cap);
+      // Kickback walls.
+      const kb = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.9, HEADPIN_Z + 0.9 - PIT_END_Z), sharedKickbackMaterial());
+      kb.position.set(s * (HALF_WIDTH + GUTTER_WIDTH + 0.06), 0.1, (HEADPIN_Z + 0.9 + PIT_END_Z) / 2);
+      group.add(kb);
+    }
+    // Pit and back curtain.
+    const pit = new THREE.Mesh(
+      new THREE.BoxGeometry(LANE_WIDTH + 2 * GUTTER_WIDTH, 0.02, PIN_DECK_END_Z - PIT_END_Z),
+      sharedDarkMaterial(),
+    );
+    pit.position.set(0, -PIT_DEPTH, (PIN_DECK_END_Z + PIT_END_Z) / 2);
+    group.add(pit);
+    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(LANE_WIDTH + 2 * GUTTER_WIDTH + 0.14, 1.4), sharedDarkMaterial());
+    curtain.position.set(0, 0.35, PIT_END_Z);
+    group.add(curtain);
+    // Masking unit hides the pinsetter.
+    const mask = new THREE.Mesh(
+      new THREE.PlaneGeometry(LANE_WIDTH + 2 * GUTTER_WIDTH + 0.14, 0.45),
+      new THREE.MeshBasicMaterial({ map: maskingTexture(offset + 7, active), toneMapped: false }),
+    );
+    mask.position.set(0, 1.45, HEADPIN_Z - 0.35);
+    group.add(mask);
+
+    if (!active) {
+      // Static pins on neighbouring lanes.
+      const pins = new THREE.InstancedMesh(pinGeometry(), new THREE.MeshStandardMaterial({ map: pinTextureShared(), roughness: 0.3 }), 10);
+      const m = new THREE.Matrix4();
+      PIN_SPOTS.forEach((s, i) => pins.setMatrixAt(i, m.makeTranslation(s.x, 0, s.z)));
+      group.add(pins);
+    }
+    return group;
+  }
+
+  private buildRoom(): THREE.Group {
+    const room = new THREE.Group();
+    const width = LANE_PITCH * (NEIGHBOURS * 2 + 1) + 4;
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, 12), new THREE.MeshStandardMaterial({ color: '#1a1030', roughness: 0.9 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, -0.01, APPROACH_LENGTH + 6);
+    room.add(floor);
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(width, 40), new THREE.MeshStandardMaterial({ color: '#0d0b18', roughness: 1 }));
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.set(0, 3.2, -8);
+    room.add(ceiling);
+    // Neon strip along the ceiling for atmosphere.
+    for (const s of [-1, 1]) {
+      const neon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.04, 0.04, 30),
+        new THREE.MeshBasicMaterial({ color: s < 0 ? '#ff3d7f' : '#2de2e6', toneMapped: false }),
+      );
+      neon.position.set(s * (width / 2 - 1), 3.0, -8);
+      room.add(neon);
+    }
+    return room;
+  }
+
+  setQuality(q: Quality) {
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 2 : 1));
+    this.renderer.shadowMap.enabled = q === 'high';
+    this.neighbours.visible = q === 'high';
+    this.sun.castShadow = q === 'high';
+  }
+
+  resize(width: number, height: number) {
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    // Portrait phones: widen the view so the lane fits.
+    this.camera.fov = width / height < 0.8 ? 66 : 45;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setBall(ballId: string) {
+    if (ballId === this.currentBallId) return;
+    this.currentBallId = ballId;
+    this.ballMaterial.map?.dispose();
+    this.ballMaterial.map = ballTexture(getBall(ballId));
+    this.ballMaterial.needsUpdate = true;
+  }
+
+  /** Shows the ball held on the approach at the laydown board. */
+  holdBall(x: number) {
+    this.ball.visible = true;
+    this.ball.position.set(x, BALL_RADIUS, 0.45);
+    this.aimX = x;
+  }
+
+  syncBall(pose: BodyPose | null) {
+    this.ball.visible = !!pose;
+    if (!pose) return;
+    this.ball.position.set(pose.position.x, pose.position.y, pose.position.z);
+    this.ball.quaternion.set(pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w);
+  }
+
+  syncPins(poses: (BodyPose | null)[]) {
+    poses.forEach((pose, i) => {
+      const m = this.pins[i];
+      m.visible = !!pose;
+      if (!pose) return;
+      m.position.set(pose.position.x, pose.position.y, pose.position.z);
+      m.quaternion.set(pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w);
+    });
+  }
+
+  /** Draws the aim line from the laydown board through the target arrow. */
+  setAim(laydownBoard: number, targetBoard: number, hand: Hand, visible: boolean) {
+    const x0 = handBoardToX(laydownBoard, hand);
+    const xt = handBoardToX(targetBoard, hand);
+    const far = 34 * 0.3048;
+    const xf = Math.max(-HALF_WIDTH, Math.min(HALF_WIDTH, x0 + ((xt - x0) * far) / ARROWS_DISTANCE));
+    this.aimLine.geometry.dispose();
+    this.aimLine.geometry = ribbon(
+      [
+        { x: x0, y: 0, z: 0 },
+        { x: xt, y: 0, z: -ARROWS_DISTANCE },
+        { x: xf, y: 0, z: -far },
+      ],
+      0.028,
+      true,
+    );
+    this.aimTarget.position.set(xt, 0.004, -ARROWS_DISTANCE);
+    this.aimLine.visible = visible;
+    this.aimTarget.visible = visible;
+  }
+
+  setTrail(path: Vec3[] | null) {
+    if (!path || path.length < 2) {
+      this.trail.visible = false;
+      return;
+    }
+    this.trail.geometry.dispose();
+    this.trail.geometry = ribbon(path, 0.035, false);
+    this.trail.visible = true;
+  }
+
+  /** Paints the oil pattern (and its wear) onto the overlay. */
+  setOil(grid: OilGrid, visible: boolean) {
+    this.oilMesh.visible = visible;
+    if (!visible) return;
+    const data = this.oilTexture.image.data as Uint8Array;
+    for (let f = 0; f < FEET; f++) {
+      for (let b = 0; b < BOARDS; b++) {
+        // Texture column 0 is the left edge = board 39.
+        const units = grid.units[f][BOARDS - 1 - b];
+        const c = oilCoverage(units);
+        const i = (f * BOARDS + b) * 4;
+        data[i] = 30;
+        data[i + 1] = 140 + c * 80;
+        data[i + 2] = 255;
+        data[i + 3] = Math.round(c * 150);
+      }
+    }
+    // Row 0 must be at the foul line: the plane's v=0 is its near end.
+    this.oilTexture.flipY = false;
+    this.oilTexture.needsUpdate = true;
+  }
+
+  setCamera(mode: CameraMode) {
+    this.camMode = mode;
+  }
+
+  /** Moves the camera towards where the current mode wants it. */
+  updateCamera(dt: number, ballPos: Vec3 | null) {
+    const wantPos = new THREE.Vector3();
+    const wantLook = new THREE.Vector3();
+    const portrait = this.camera.aspect < 0.8;
+    if (this.camMode === 'aim') {
+      wantPos.set(this.aimX * 0.6, portrait ? 2.1 : 1.55, portrait ? 4.0 : 3.1);
+      wantLook.set(this.aimX * 0.2, 0, portrait ? -8 : -10);
+    } else if (this.camMode === 'follow' && ballPos) {
+      const z = Math.max(ballPos.z + 2.4, HEADPIN_Z + 5);
+      wantPos.set(ballPos.x * 0.5, 0.85, z);
+      wantLook.set(ballPos.x * 0.3, 0.1, Math.min(ballPos.z - 4, HEADPIN_Z));
+    } else {
+      wantPos.set(0, 1.0, HEADPIN_Z + 3.6);
+      wantLook.set(0, 0.15, HEADPIN_Z - 0.4);
+    }
+    const k = 1 - Math.exp(-dt * (this.camMode === 'follow' ? 6 : 3));
+    this.camPos.lerp(wantPos, k);
+    this.camLook.lerp(wantLook, k);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+  }
+
+  render() {
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+/**
+ * A flat strip on the lane surface along a polyline (WebGL lines are only
+ * one pixel wide on most devices). `dashed` leaves gaps every 15 cm.
+ */
+function ribbon(points: Vec3[], width: number, dashed: boolean): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const y = 0.004;
+  const quad = (ax: number, az: number, bx: number, bz: number) => {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = (-dz / len) * (width / 2);
+    const nz = (dx / len) * (width / 2);
+    pos.push(ax + nx, y, az + nz, ax - nx, y, az - nz, bx + nx, y, bz + nz);
+    pos.push(bx + nx, y, bz + nz, ax - nx, y, az - nz, bx - nx, y, bz - nz);
+  };
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (!dashed) {
+      quad(a.x, a.z, b.x, b.z);
+      continue;
+    }
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    for (let d = 0; d < len; d += 0.15) {
+      const t0 = d / len;
+      const t1 = Math.min(1, (d + 0.09) / len);
+      quad(a.x + (b.x - a.x) * t0, a.z + (b.z - a.z) * t0, a.x + (b.x - a.x) * t1, a.z + (b.z - a.z) * t1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
+
+/** Lathe geometry from the pin profile, sampled evenly by height so texture v maps to height. */
+function pinGeometry(): THREE.LatheGeometry {
+  const pts: THREE.Vector2[] = [];
+  const samples = 48;
+  const prof = PIN_PROFILE_IN.filter(([, r], i) => i > 0 || r > 0);
+  for (let i = 0; i <= samples; i++) {
+    const h = (i / samples) * 15;
+    let r = 0;
+    for (let k = 0; k < prof.length - 1; k++) {
+      const [h0, r0] = prof[k];
+      const [h1, r1] = prof[k + 1];
+      if (h >= h0 && h <= h1) {
+        const t = h1 === h0 ? 0 : (h - h0) / (h1 - h0);
+        // Round the top off.
+        r = r0 + (r1 - r0) * t;
+        break;
+      }
+    }
+    if (i === samples) r = 0;
+    pts.push(new THREE.Vector2(Math.max(r, i === 0 ? 0.9 : 0.02) * IN, h * IN));
+  }
+  pts.unshift(new THREE.Vector2(0, 0));
+  return new THREE.LatheGeometry(pts, 32);
+}
+
+// Shared resources (built once, reused by every lane).
+let laneTex: THREE.Texture | null = null;
+let approachTex: THREE.Texture | null = null;
+let pinTex: THREE.Texture | null = null;
+let gutterMat: THREE.Material | null = null;
+let cappingMat: THREE.Material | null = null;
+let kickbackMat: THREE.Material | null = null;
+let darkMat: THREE.Material | null = null;
+
+function sharedLaneTexture() {
+  if (!laneTex) {
+    laneTex = laneTexture();
+    laneTex.flipY = false;
+  }
+  return laneTex;
+}
+const sharedApproachTexture = () => (approachTex ??= approachTexture());
+const pinTextureShared = () => (pinTex ??= pinTexture());
+const sharedGutterMaterial = () =>
+  (gutterMat ??= new THREE.MeshStandardMaterial({ color: '#8a8f99', metalness: 0.7, roughness: 0.35, side: THREE.DoubleSide }));
+const sharedCappingMaterial = () => (cappingMat ??= new THREE.MeshStandardMaterial({ color: '#2a2440', roughness: 0.5 }));
+const sharedKickbackMaterial = () => (kickbackMat ??= new THREE.MeshStandardMaterial({ color: '#241a3a', roughness: 0.6 }));
+const sharedDarkMaterial = () => (darkMat ??= new THREE.MeshStandardMaterial({ color: '#050507', roughness: 1 }));

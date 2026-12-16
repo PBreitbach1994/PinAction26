@@ -1,0 +1,89 @@
+import { render } from 'preact';
+import { effect, signal } from '@preact/signals';
+import { initPhysics } from '@pinaction/core';
+import { LaneScene } from './render/laneScene';
+import { GameController, game } from './game/controller';
+import { App } from './ui/App';
+import { navigate, screen } from './ui/nav';
+import { settings, updateSettings } from './settings';
+import { sound } from './audio';
+import './styles.css';
+
+const controller = signal<GameController | null>(null);
+const error = signal<string | null>(null);
+
+function Root() {
+  return <App ctl={controller.value} error={error.value} />;
+}
+render(<Root />, document.getElementById('ui')!);
+
+async function boot() {
+  const canvas = document.getElementById('scene') as HTMLCanvasElement;
+  const R = await initPhysics();
+  const scene = new LaneScene(canvas);
+  const ctl = new GameController(R, scene);
+
+  const resize = () => scene.resize(window.innerWidth, window.innerHeight);
+  window.addEventListener('resize', resize);
+  resize();
+
+  effect(() => {
+    const s = settings.value;
+    sound.setEnabled(s.sound, s.volume);
+    scene.setQuality(s.quality);
+    ctl.refreshView();
+  });
+
+  // Start with a fresh rack on screen behind the menu.
+  ctl.start(settings.value.players, settings.value.patternId);
+
+  let last = performance.now();
+  const loop = (now: number) => {
+    ctl.frame((now - last) / 1000);
+    last = now;
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+
+  // Clicking the lane counts as a press while playing.
+  canvas.addEventListener('pointerdown', () => {
+    if (screen.value === 'game') ctl.press();
+  });
+  window.addEventListener('keydown', (e) => onKey(e, ctl));
+  // Any interaction unlocks audio (browser autoplay rules).
+  window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
+
+  controller.value = ctl;
+  navigate('menu');
+}
+
+function onKey(e: KeyboardEvent, ctl: GameController) {
+  if (screen.value !== 'game' || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  const match = ctl.match;
+  if (!match) return;
+  // Screen-left is a higher board for a right-hander, a lower one for a left-hander.
+  const left = match.currentPlayer.setup.hand === 'right' ? 1 : -1;
+  const a = game.aim.value;
+  const fine = e.shiftKey ? 0.5 : 1;
+  const key = e.key.toLowerCase();
+  const handled = true;
+  if (key === ' ' || key === 'enter') {
+    if (!e.repeat) ctl.press();
+  } else if (key === 'a') ctl.adjustAim({ laydownBoard: a.laydownBoard + left * fine });
+  else if (key === 'd') ctl.adjustAim({ laydownBoard: a.laydownBoard - left * fine });
+  else if (key === 'arrowleft') ctl.adjustAim({ targetBoard: a.targetBoard + left * 0.5 });
+  else if (key === 'arrowright') ctl.adjustAim({ targetBoard: a.targetBoard - left * 0.5 });
+  else if (key === 'w' || key === 'arrowup') ctl.adjustAim({ axisRotationDeg: a.axisRotationDeg + 5 });
+  else if (key === 's' || key === 'arrowdown') ctl.adjustAim({ axisRotationDeg: a.axisRotationDeg - 5 });
+  else if (key === 'c') ctl.suggestLine();
+  else if (key === 'o') updateSettings({ showOil: !settings.value.showOil });
+  else if (key === 'm') updateSettings({ sound: !settings.value.sound });
+  else if (key === 'escape') navigate('menu');
+  else return;
+  if (handled) e.preventDefault();
+}
+
+boot().catch((err: unknown) => {
+  console.error(err);
+  error.value = err instanceof Error ? err.message : String(err);
+});
