@@ -1,0 +1,198 @@
+import { BOARDS, FOUL_TO_HEADPIN, xToBoard } from './lane';
+import { FT } from './units';
+
+/**
+ * An oil pattern: how much oil is on each board at each foot down the lane.
+ *
+ * `units[foot][board-1]` is the oil depth in "units". 1.0 is a typical heavy
+ * centre-lane application; 0 is a dry lane. The grid has one row per foot from
+ * the foul line (row 0) to the head pin (row 59).
+ */
+export interface OilPatternDef {
+  id: string;
+  name: string;
+  /** Pattern length in feet. */
+  length: number;
+  description: string;
+  difficulty: 'recreational' | 'challenge' | 'sport';
+  /** Oil on a board at a distance (both 1-based board, distance in ft). */
+  shape: (board: number, ft: number) => number;
+}
+
+export interface OilGrid {
+  def: OilPatternDef;
+  units: Float32Array[]; // [foot][boardIndex]
+}
+
+export const FEET = Math.ceil(FOUL_TO_HEADPIN / FT);
+
+/**
+ * Lane friction constants (reference reactive ball). These are the main
+ * tuning knobs of the physics; see docs/PHYSICS.md for how they were chosen
+ * and `npm run tune` for the report used to check them.
+ */
+export const LANE_PHYSICS = {
+  /** Sliding friction on a fully oiled lane. */
+  muOil: 0.02,
+  /** Sliding friction on a dry lane. */
+  muDry: 0.2,
+  /** Rolling resistance coefficient. */
+  rollingResistance: 0.006,
+  /** How quickly oil depth saturates the friction reduction. */
+  coverageRate: 10,
+};
+
+function smoothstep(edge0: number, edge1: number, x: number) {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Distance (in boards) from the centre board. */
+const fromCentre = (board: number) => Math.abs(board - 20);
+
+/**
+ * Helper for a "crowned" pattern: heavy in the middle, lighter towards the
+ * edges, tapering off at the end of the pattern.
+ */
+export function crowned(opts: {
+  length: number;
+  centre: number;
+  edge: number;
+  /** Boards from centre where the heavy section starts tapering. */
+  crownWidth: number;
+  /** Feet over which the oil tapers off at the end of the pattern. */
+  taper: number;
+  /** Boards over which the centre volume blends into the edge volume. */
+  spread?: number;
+}) {
+  const spread = opts.spread ?? 10;
+  return (board: number, ft: number) => {
+    const d = fromCentre(board);
+    const across = opts.edge + (opts.centre - opts.edge) * (1 - smoothstep(opts.crownWidth, opts.crownWidth + spread, d));
+    const outside = d > 17 ? 0.25 : 1; // the outermost 2-3 boards get little oil
+    const down = 1 - smoothstep(opts.length - opts.taper, opts.length, ft);
+    return across * outside * down;
+  };
+}
+
+export const OIL_PATTERNS: OilPatternDef[] = [
+  {
+    id: 'house-40',
+    name: 'House Shot (40 ft)',
+    length: 40,
+    difficulty: 'recreational',
+    description:
+      'The typical league pattern. Lots of oil in the middle and much less outside, so missing a little right still hooks back to the pocket.',
+    shape: crowned({ length: 40, centre: 1.0, edge: 0.28, crownWidth: 8, taper: 4 }),
+  },
+  {
+    id: 'short-33',
+    name: 'Short Sport (33 ft)',
+    length: 33,
+    difficulty: 'sport',
+    description:
+      'A short, flat sport pattern. The ball reaches the dry back end early and hooks hard. Play straighter, closer to the edge.',
+    shape: crowned({ length: 33, centre: 0.8, edge: 0.62, crownWidth: 10, taper: 3 }),
+  },
+  {
+    id: 'medium-38',
+    name: 'Medium Sport (38 ft)',
+    length: 38,
+    difficulty: 'sport',
+    description: 'A flat, medium-length sport pattern. No help from the lane: misses are punished in both directions.',
+    shape: crowned({ length: 38, centre: 0.85, edge: 0.65, crownWidth: 9, taper: 3 }),
+  },
+  {
+    id: 'long-45',
+    name: 'Long Sport (45 ft)',
+    length: 45,
+    difficulty: 'challenge',
+    description:
+      'A long pattern with lots of oil. The ball skids a long way, so it takes speed control, revs and a strong ball to get to the pocket.',
+    shape: crowned({ length: 45, centre: 1.0, edge: 0.55, crownWidth: 9, taper: 4 }),
+  },
+  {
+    id: 'dry',
+    name: 'Dry Lane',
+    length: 0,
+    difficulty: 'challenge',
+    description: 'No oil at all. Every ball hooks early and hard: throw it straight and slow down your revs.',
+    shape: () => 0,
+  },
+];
+
+export function getOilPattern(id: string): OilPatternDef {
+  return OIL_PATTERNS.find((p) => p.id === id) ?? OIL_PATTERNS[0];
+}
+
+export function createOilGrid(def: OilPatternDef): OilGrid {
+  const units: Float32Array[] = [];
+  for (let f = 0; f < FEET; f++) {
+    const row = new Float32Array(BOARDS);
+    for (let b = 1; b <= BOARDS; b++) row[b - 1] = Math.max(0, def.shape(b, f + 0.5));
+    units.push(row);
+  }
+  return { def, units };
+}
+
+export function cloneOilGrid(grid: OilGrid): OilGrid {
+  return { def: grid.def, units: grid.units.map((r) => new Float32Array(r)) };
+}
+
+/** Oil depth under a point on the lane (bilinear interpolation). */
+export function oilAt(grid: OilGrid, x: number, z: number): number {
+  const ft = Math.min(FEET - 1.001, Math.max(0, -z / FT - 0.5));
+  const b = Math.min(BOARDS - 1.001, Math.max(0, xToBoard(x) - 1));
+  const f0 = Math.floor(ft);
+  const b0 = Math.floor(b);
+  const tf = ft - f0;
+  const tb = b - b0;
+  const r0 = grid.units[f0];
+  const r1 = grid.units[f0 + 1];
+  const top = r0[b0] * (1 - tb) + r0[b0 + 1] * tb;
+  const bot = r1[b0] * (1 - tb) + r1[b0 + 1] * tb;
+  return top * (1 - tf) + bot * tf;
+}
+
+/**
+ * How much the oil reduces friction: 0 for a dry lane, close to 1 under a
+ * heavy application. Saturates, so extra oil beyond ~1 unit matters little.
+ */
+export function oilCoverage(units: number): number {
+  return 1 - Math.exp(-LANE_PHYSICS.coverageRate * units);
+}
+
+/**
+ * Lane wear. Every shot wipes some oil off the boards the ball skidded over and
+ * drags a little of it further down the lane ("carry-down"). Over a session the
+ * track area dries out and the ball starts hooking earlier.
+ */
+export function applyBreakdown(grid: OilGrid, path: ReadonlyArray<{ x: number; z: number }>) {
+  const carried = new Float32Array(BOARDS);
+  let lastFoot = -1;
+  for (const p of path) {
+    const foot = Math.floor(-p.z / FT);
+    if (foot < 0 || foot >= FEET || foot === lastFoot) continue;
+    lastFoot = foot;
+    const board = Math.round(xToBoard(p.x));
+    const row = grid.units[foot];
+    // The ball's oil ring is about 3 boards wide.
+    for (let b = board - 1; b <= board + 1; b++) {
+      if (b < 1 || b > BOARDS) continue;
+      const taken = row[b - 1] * 0.035;
+      row[b - 1] -= taken;
+      carried[b - 1] += taken;
+    }
+    const patternEnd = grid.def.length;
+    // Deposit carried oil just past the pattern.
+    if (foot >= patternEnd && foot < patternEnd + 8) {
+      for (let b = 0; b < BOARDS; b++) {
+        const drop = carried[b] * 0.25;
+        row[b] += drop;
+        carried[b] -= drop;
+      }
+    }
+  }
+}
+
+export { crowned as crownedForTuning };

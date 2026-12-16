@@ -1,0 +1,34 @@
+{
+  "name": "pinaction26",
+  "private": true,
+  "version": "0.1.0",
+  "description": "PinAction26 - a 3D bowling game with real lane physics",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @pinaction/client",
+    "build": "npm run build -w @pinaction/client",
+    "preview": "npm run preview -w @pinaction/client",
+    "test": "npm run test -w @pinaction/core",
+    "typecheck": "tsc -p packages/core && tsc -p apps/client",
+    "tune": "npx tsx packages/core/scripts/tune.ts",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.0",
+    "typescript-eslint": "^8.76.0"
+  }
+}

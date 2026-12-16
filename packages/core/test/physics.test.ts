@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BALL_RADIUS,
+  createOilGrid,
+  findPocketLine,
+  getOilPattern,
+  HEADPIN_Z,
+  LaneSim,
+  oilAt,
+  applyBreakdown,
+  cloneOilGrid,
+  boardToX,
+  FT,
+} from '../src/index';
+import { makeSim, STRAIGHT_PLASTIC, TWEENER } from './helpers';
+
+describe('ball motion', () => {
+  it('the path to the pins is the same with or without pins racked', async () => {
+    const sim = await makeSim();
+    const bare = sim.simulateToPins(TWEENER);
+    sim.setPins(LaneSim.fullRack());
+    const racked = sim.simulateShot(TWEENER).analysis;
+    expect(racked.boardAtPins).toBeCloseTo(bare.boardAtPins, 6);
+    expect(racked.impactSpeedMph).toBeCloseTo(bare.impactSpeedMph, 6);
+    expect(racked.entryAngleDeg).toBeCloseTo(bare.entryAngleDeg, 6);
+  });
+
+  it('the ball stays on the lane surface all the way to the pins (regression: hop at the pin deck seam)', async () => {
+    const sim = await makeSim();
+    sim.setPins([]);
+    sim.throwBall(TWEENER);
+    let maxY = 0;
+    while (sim.ballPose()!.position.z > HEADPIN_Z - 0.2) {
+      sim.step();
+      if (sim.time > 0.1) maxY = Math.max(maxY, sim.ballPose()!.position.y);
+    }
+    expect(maxY).toBeLessThan(BALL_RADIUS + 0.001);
+  });
+
+  it('is deterministic: the same throw gives exactly the same result', async () => {
+    const a = await makeSim();
+    const b = await makeSim();
+    a.setPins(LaneSim.fullRack());
+    b.setPins(LaneSim.fullRack());
+    const ra = a.simulateShot(TWEENER);
+    const rb = b.simulateShot(TWEENER);
+    expect(ra.standing).toEqual(rb.standing);
+    expect(ra.placements).toEqual(rb.placements);
+    expect(ra.analysis).toEqual(rb.analysis);
+  });
+
+  it('loses a realistic amount of speed (roughly 10-20%) on the way to the pins', async () => {
+    const sim = await makeSim();
+    const a = sim.simulateToPins(TWEENER);
+    const ratio = a.impactSpeedMph / a.launchSpeedMph;
+    expect(ratio).toBeGreaterThan(0.78);
+    expect(ratio).toBeLessThan(0.92);
+  });
+
+  it('a low-rev plastic ball goes nearly straight', async () => {
+    const sim = await makeSim();
+    const a = sim.simulateToPins(STRAIGHT_PLASTIC);
+    expect(Math.abs(a.boardAtPins - 20)).toBeLessThan(2);
+  });
+
+  it('a right-hander hooks left and a left-hander is the exact mirror image', async () => {
+    const sim = await makeSim();
+    const r = sim.simulateToPins(TWEENER);
+    const l = sim.simulateToPins({ ...TWEENER, hand: 'left' });
+    // Straight-line board at the pins from laydown 14 through 9 at 15 ft would be ~ -6 (off the lane).
+    expect(r.boardAtPins).toBeGreaterThan(r.breakpointBoard + 5);
+    expect(l.boardAtPins).toBeCloseTo(r.boardAtPins, 2); // within ~0.01 board (float rounding)
+    expect(l.entryAngleDeg).toBeCloseTo(r.entryAngleDeg, 2);
+  });
+});
+
+describe('what changes the hook', () => {
+  const hookOf = async (pattern: string, over = {}) => (await makeSim(pattern)).simulateToPins({ ...TWEENER, ...over }).boardAtPins;
+
+  it('more oil means less hook; a dry lane means more', async () => {
+    const house = await hookOf('house-40');
+    expect(await hookOf('long-45')).toBeLessThan(house);
+    expect(await hookOf('dry', { targetBoard: 11 })).toBeGreaterThan(await hookOf('house-40', { targetBoard: 11 }));
+  });
+
+  it('more revs hook more; more speed hooks less; more axis tilt hooks less', async () => {
+    const base = await hookOf('house-40');
+    expect(await hookOf('house-40', { revRpm: 450 })).toBeGreaterThan(base);
+    expect(await hookOf('house-40', { speedMph: 20 })).toBeLessThan(base);
+    expect(await hookOf('house-40', { axisTiltDeg: 30 })).toBeLessThan(base);
+  });
+
+  it('coverstock matters: reactive hooks more than urethane, which hooks more than plastic', async () => {
+    const t = { targetBoard: 11 };
+    const reactive = await hookOf('house-40', { ...t, ballId: 'hybrid-benchmark' });
+    const urethane = await hookOf('house-40', { ...t, ballId: 'urethane-classic' });
+    const plastic = await hookOf('house-40', { ...t, ballId: 'house-plastic' });
+    expect(reactive).toBeGreaterThan(urethane);
+    expect(urethane).toBeGreaterThan(plastic);
+  });
+});
+
+describe('lines and pin carry', () => {
+  it('a tweener has a realistic pocket line on a house shot', async () => {
+    const sim = await makeSim();
+    const line = findPocketLine(sim, TWEENER);
+    expect(line).not.toBeNull();
+    const a = line!.analysis;
+    expect(a.breakpointFt).toBeGreaterThan(30);
+    expect(a.breakpointFt).toBeLessThan(46);
+    expect(a.entryAngleDeg).toBeGreaterThan(3);
+    expect(a.entryAngleDeg).toBeLessThan(7);
+  });
+
+  it('pocket hits at a good angle strike most of the time', async () => {
+    const sim = await makeSim();
+    let strikes = 0;
+    const boards = [16.5, 17, 17.5, 18, 18.5];
+    for (const board of boards) if (sim.simulatePinHit({ board, entryAngleDeg: 6, speedMph: 15 }).standing.length === 0) strikes++;
+    expect(strikes).toBeGreaterThanOrEqual(3);
+  });
+
+  it('a better entry angle carries better than a straight-on pocket hit', async () => {
+    const sim = await makeSim();
+    const rate = (angle: number) => {
+      let s = 0;
+      for (let b = 15.5; b <= 19.5; b += 0.5)
+        if (sim.simulatePinHit({ board: b, entryAngleDeg: angle, speedMph: 15 }).standing.length === 0) s++;
+      return s;
+    };
+    expect(rate(6)).toBeGreaterThan(rate(0));
+  });
+
+  it('a head-on nose hit leaves pins, and so does a light hit', async () => {
+    const sim = await makeSim();
+    expect(sim.simulatePinHit({ board: 20, entryAngleDeg: 0, speedMph: 15 }).standing.length).toBeGreaterThan(0);
+    expect(sim.simulatePinHit({ board: 13, entryAngleDeg: 4, speedMph: 15 }).standing.length).toBeGreaterThan(0);
+  });
+});
+
+describe('gutters and bumpers', () => {
+  const gutterThrow = { ...STRAIGHT_PLASTIC, laydownBoard: 3, targetBoard: 1 };
+
+  it('a ball that leaves the lane is a gutter ball and knocks nothing down', async () => {
+    const sim = await makeSim();
+    sim.setPins(LaneSim.fullRack());
+    const r = sim.simulateShot(gutterThrow);
+    expect(r.analysis.gutter).toBe(true);
+    expect(r.standing).toHaveLength(10);
+  });
+
+  it('bumpers keep the same ball on the lane', async () => {
+    const sim = await makeSim();
+    sim.setBumpers(true);
+    sim.setPins(LaneSim.fullRack());
+    const r = sim.simulateShot(gutterThrow);
+    expect(r.analysis.gutter).toBe(false);
+  });
+
+  it('a ball deflecting off the pins is not a gutter ball', async () => {
+    const sim = await makeSim();
+    for (let b = 18; b <= 23; b += 0.5)
+      expect(sim.simulatePinHit({ board: b, entryAngleDeg: 2, speedMph: 15 }).analysis.gutter).toBe(false);
+  });
+});
+
+describe('oil', () => {
+  it('a house shot has more oil in the middle than outside, and none past its length', () => {
+    const g = createOilGrid(getOilPattern('house-40'));
+    expect(oilAt(g, boardToX(20), -20 * FT)).toBeGreaterThan(oilAt(g, boardToX(4), -20 * FT) * 2);
+    expect(oilAt(g, boardToX(20), -45 * FT)).toBe(0);
+  });
+
+  it('breakdown removes oil where the ball rolled and nowhere else', () => {
+    const g = createOilGrid(getOilPattern('house-40'));
+    const before = cloneOilGrid(g);
+    const path = Array.from({ length: 60 }, (_, i) => ({ x: boardToX(10), y: 0, z: -(i + 0.5) * FT * 0.5 }));
+    applyBreakdown(g, path);
+    expect(oilAt(g, boardToX(10), -10 * FT)).toBeLessThan(oilAt(before, boardToX(10), -10 * FT));
+    expect(oilAt(g, boardToX(30), -10 * FT)).toBe(oilAt(before, boardToX(30), -10 * FT));
+  });
+});
