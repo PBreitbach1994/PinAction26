@@ -1,0 +1,74 @@
+# Architecture
+
+```
+apps/client  ──uses──▶  packages/core
+(three.js, Preact,       (physics, rules, no DOM / no WebGL)
+ Web Audio)
+```
+
+## Principles
+
+1. **The engine knows nothing about graphics.** `packages/core` runs in a
+   browser, in Node for tests, and later on the server. Anything that
+   decides an outcome (physics, scoring, turn order, the timing meter) lives
+   there and is unit-tested.
+2. **Throws are data.** A `ThrowParams` object fully describes a delivery.
+   The simulation is deterministic, so the server can replay a throw to
+   verify a tournament score instead of trusting the client.
+3. **The client is a thin view.** The `GameController` owns a `Match` (rules)
+   and a `LaneSim` (physics) and copies poses into the `LaneScene` (3D) each
+   frame. UI components read signals and never change game state directly.
+
+## Core (`packages/core/src`)
+
+| Module       | Responsibility                                                             |
+| ------------ | -------------------------------------------------------------------------- |
+| `lane.ts`    | USBC lane and pin dimensions, board numbering                              |
+| `oil.ts`     | Oil patterns, friction from oil depth, breakdown and carry-down            |
+| `balls.ts`   | Ball specs and how they grip the lane                                      |
+| `bowler.ts`  | Bowling styles: rev rate, axis tilt, speed range, accuracy, default line   |
+| `throw.ts`   | Converts a throw into the ball's starting position, velocity and spin      |
+| `sim.ts`     | `LaneSim`: Rapier world, ball friction model, pins, gutters, shot analysis |
+| `lines.ts`   | Finds the target that hits the pocket (used by the coach)                  |
+| `scoring.ts` | Ten-pin scoring, marks, splits, game stats                                 |
+| `session.ts` | `Match`: turns, racks between balls, shot events                           |
+| `meter.ts`   | The three-click timing meter and release quality                           |
+
+## Client (`apps/client/src`)
+
+| Module                 | Responsibility                                                                |
+| ---------------------- | ----------------------------------------------------------------------------- |
+| `main.tsx`             | Boot: load physics, create scene and controller, run the frame loop, keyboard |
+| `game/controller.ts`   | Runs a game; the only writer of game signals                                  |
+| `game/celebrations.ts` | Headline and crowd intensity for shot events                                  |
+| `render/laneScene.ts`  | three.js scene: lane, pins, ball, aim line, trail, oil overlay, camera        |
+| `render/textures.ts`   | Procedurally drawn textures (no image assets)                                 |
+| `ui/*`                 | Preact components: menu, setup, HUD, scoreboard, meter, results               |
+| `audio.ts`             | Synthesised sound effects                                                     |
+| `settings.ts`          | Settings saved in the browser (`localStorage`)                                |
+
+## Timing
+
+Physics runs at a fixed 240 steps per second. The frame loop accumulates
+real time and runs as many fixed steps as needed (capped, so a slow device
+slows down instead of freezing). Fixed steps keep the simulation identical
+on every device.
+
+## Tests
+
+| Suite                     | Where                           | Runs           |
+| ------------------------- | ------------------------------- | -------------- |
+| Unit tests (engine)       | `packages/core/test`            | `npm test`     |
+| Unit tests (client logic) | `apps/client/test`              | `npm test`     |
+| Browser tests             | `apps/client/e2e`               | `npm run e2e`  |
+| Physics report            | `packages/core/scripts/tune.ts` | `npm run tune` |
+
+## Later phases
+
+- **Accounts and saves (Phase 2):** a Node server and PostgreSQL. People sign
+  in through Cloudflare Access (email one-time code); the server trusts the
+  signed `Cf-Access-Jwt-Assertion` header after verifying it against the
+  team's Cloudflare certificates.
+- **Online play (Phase 6):** players send `ThrowParams`; the server replays
+  them with the same `LaneSim` and broadcasts results. Rapier's
+  cross-platform determinism makes server-side verification possible.

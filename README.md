@@ -1,0 +1,60 @@
+# PinAction26
+
+A 3D bowling game in the browser with real lane physics: oil patterns, ball
+specs (RG, differential, coverstock), rev rate, axis tilt and rotation, and
+pins that fly like real pins.
+
+**Phase 1 (this release):** single lane, 1-4 players taking turns on one
+device, timing-meter controls, classic ten-pin scoring, optional bumpers,
+five oil patterns with lane wear, sound effects (can be turned off) and
+celebrations. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+
+## Play locally
+
+Requires Node.js 20 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173.
+
+## Project layout
+
+| Path            | What                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core` | Game engine: physics, oil, balls, scoring, match flow, timing meter. No graphics.                                               |
+| `apps/client`   | The browser game: 3D scene (three.js), UI (Preact), sound (Web Audio).                                                          |
+| `deploy/`       | nginx configuration for the production container.                                                                               |
+| `docs/`         | [Architecture](docs/ARCHITECTURE.md), [physics](docs/PHYSICS.md), [deployment](docs/DEPLOYMENT.md), [roadmap](docs/ROADMAP.md). |
+
+## Checks
+
+Every push runs these in GitHub Actions; run them locally before pushing:
+
+```bash
+npm run check
+```
+
+That runs type checking, linting, formatting, unit tests and a production
+build. Browser tests (real Chromium, desktop and phone layouts):
+
+```bash
+npm run e2e
+```
+
+To see how the physics behaves for each bowling style and oil pattern:
+
+```bash
+npm run tune
+```
+
+## Deploy
+
+```bash
+docker compose up -d --build
+```
+
+The game is served on port 8080. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+for running it on a Proxmox VM or LXC container behind a Cloudflare Tunnel.
