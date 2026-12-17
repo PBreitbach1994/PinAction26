@@ -138,9 +138,9 @@ export function pinColliderDesc(R: Rapier, hull: Float32Array = pinHullPoints())
       .setMassProperties(PIN_MASS, { x: 0, y: PIN_COG_HEIGHT, z: 0 }, PIN_INERTIA, IDENTITY)
       // "Max" wins over the lane surface's "Min" rule, so pins get this
       // friction against the deck (and against everything else).
-      .setFriction(PIN_FRICTION)
+      .setFriction(PIN_CONTACT.pinFriction)
       .setFrictionCombineRule(R.CoefficientCombineRule.Max)
-      .setRestitution(0.5)
+      .setRestitution(PIN_CONTACT.pinRestitution)
   );
 }
 
@@ -161,8 +161,18 @@ export function laneSurfaceDesc(R: Rapier, halfLength: number, centreZ = 0): RAP
 }
 /** Height of the pin deck surface (the same continuous surface as the lane). */
 export const DECK_TOP = 0;
-/** Friction of pins against the deck, each other and the ball. */
-export const PIN_FRICTION = 0.25;
+/**
+ * Contact constants for the pin deck. Calibrated against USBC's ramp data
+ * (see usbcCarry.ts and scripts/tuneCarry.ts). Mutable only so the tuning
+ * script can try values; the game never changes them.
+ */
+export const PIN_CONTACT = {
+  /** Friction of pins against the deck, each other and the ball ("Max" rule). */
+  pinFriction: 0.35,
+  /** Pin restitution (pin-pin contacts use it as is; ball-pin averages with the ball's). */
+  pinRestitution: 0.4,
+  ballRestitution: 0.7,
+};
 
 /**
  * One lane: the physics world, the ball and the pins. Pure simulation, no
@@ -421,7 +431,7 @@ export class LaneSim {
       R.ColliderDesc.ball(BALL_RADIUS)
         .setMassProperties(b.m, { x: 0, y: 0, z: 0 }, { x: i1, y: i2, z: i3 }, IDENTITY)
         .setFriction(0.12)
-        .setRestitution(0.6)
+        .setRestitution(PIN_CONTACT.ballRestitution)
         .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
         .setContactForceEventThreshold(5),
       body,

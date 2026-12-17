@@ -143,6 +143,39 @@ server, so:
   replays each ball from the saved records; the browser test
   "the server's replay of every ball matches" compares Chrome with Node.
 
+## Pin carry (calibrated against USBC)
+
+USBC's Bowlscore ramp studies roll a ball into the rack at about 14 mph and
+550 rpm at 23 offsets (0 to 5.5 in from the head pin's centre) at each entry
+angle (USBC 2020 String Pinsetter Research Report; Pin Carry Study, Bowl
+Expo 2009). `src/usbcCarry.ts` holds their numbers and runs the same grid
+through our pins (a rolling ball at 14 mph turns at ~550 rpm).
+
+The pin-deck contact constants (`PIN_CONTACT` in `sim.ts`: pin friction
+0.35, pin restitution 0.4, ball restitution 0.7) were chosen by a grid search
+(`scripts/tuneCarry.ts`) scored on three impact speeds: the strike rate per
+angle, USBC's 90%+ "sweet spot" (offsets ~2-3 in) and light hits leaving
+pins. Strike rate averaged over the 23 offsets:
+
+| Entry angle | Ours | USBC |
+| ----------- | ---- | ---- |
+| 0°          | 30%  | 36%  |
+| 1°          | 39%  | 39%  |
+| 2°          | 35%  | 41%  |
+| 3°          | 35%  | 48%  |
+| 4°          | 56%  | 53%  |
+| 5°          | 56%  | 57%  |
+| 6°          | 52%  | 59%  |
+| 7°          | 61%  | 60%  |
+| 8°          | 56%  | 59%  |
+| 9°          | 56%  | 51%  |
+| 10°         | 48%  | 39%  |
+
+Pin action is chaotic, so each figure from 23 single shots is good to about
+±10 points. The sweet spot strikes almost every time, and light hits leave
+the 10 pin, as in USBC's graphs (`test/carry.test.ts` holds both).
+Report: `npx tsx packages/core/scripts/usbcCarry.ts`.
+
 ## Known limitations
 
 - Oil is not removed from the lane during a shot by the ball model; lane
@@ -151,8 +184,11 @@ server, so:
   weights are ignored.
 - The friction model is phenomenological (lambda ratio) with fitted
   constants, not a micro-scale contact simulation.
-- A straight-on pocket hit (0° entry) carries a little more often than in real
-  bowling. Pin carry will be tuned further against the USBC pin carry study.
+- The pin's base is a hexagonal hull, so a pin dropped at a slight tilt can,
+  for a few angles below its balance point (e.g. 5.5°), still topple.
+  Pins tipped past ~9° always fall, as real pins do.
+- No published data for Brooklyn hits (crossing to the far side of the head
+  pin), so carry there is whatever the contact constants give.
 - The house patterns are simplified shapes; the named patterns (PBA, Kegel)
   follow their published length, volume and ratio, not every load and buff.
 

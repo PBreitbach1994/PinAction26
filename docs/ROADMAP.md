@@ -28,6 +28,3 @@ Decisions so far:
 - Ball "breakdown" over a season and oil absorption.
 
 ## Known issues and tuning work
-
-- Straight-on pocket hits carry a little too often; tune pin carry against
-  the USBC pin carry study.
