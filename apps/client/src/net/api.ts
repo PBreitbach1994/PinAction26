@@ -26,6 +26,18 @@ export interface Career {
 }
 export type { Attributes };
 
+export interface Duel {
+  id: string;
+  patternId: string;
+  status: 'open' | 'complete' | 'declined';
+  createdAt: string;
+  iChallenged: boolean;
+  opponent: string;
+  me: { gameId: string | null; finished: boolean; score: number | null };
+  them: { started: boolean; finished: boolean; score: number | null };
+  result: 'won' | 'lost' | 'tied' | null;
+}
+
 /** Thin, typed wrapper around the server's /api. */
 
 export interface User {
@@ -164,6 +176,14 @@ export const api = {
   enterEvent: (eventId: string) => request<{ career: Career }>('POST', '/api/career/entry', { eventId }).then((r) => r.career),
   withdraw: () => request<{ career: Career }>('POST', '/api/career/entry/withdraw').then((r) => r.career),
   startEventGame: () => request<{ id: string }>('POST', '/api/career/entry/game').then((r) => r.id),
+  // Duels
+  players: () => request<{ players: { id: string; name: string }[] }>('GET', '/api/players').then((r) => r.players),
+  duels: () => request<{ duels: Duel[] }>('GET', '/api/duels').then((r) => r.duels),
+  createDuel: (opponentId: string, patternId: string) =>
+    request<{ id: string }>('POST', '/api/duels', { opponentId, patternId }).then((r) => r.id),
+  duelGame: (id: string, setup: { styleId: string; hand: string; ballId: string }) =>
+    request<{ id: string }>('POST', `/api/duels/${id}/game`, setup).then((r) => r.id),
+  declineDuel: (id: string) => request<void>('POST', `/api/duels/${id}/decline`),
   // Challenges
   challengeBests: () => request<{ bests: Record<string, number> }>('GET', '/api/challenges').then((r) => r.bests),
   challengeAttempt: (id: string, standing: number[][]) =>

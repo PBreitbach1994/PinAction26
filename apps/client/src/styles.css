@@ -1235,3 +1235,42 @@ button.danger {
   text-align: right;
   font-weight: 700;
 }
+
+/* Online. */
+.room-code {
+  font-size: 3rem;
+  font-weight: 900;
+  letter-spacing: 0.3em;
+  text-align: center;
+  color: var(--cyan);
+}
+.join-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.code-input {
+  flex: 1;
+  text-transform: uppercase;
+  letter-spacing: 0.3em;
+  font-size: 1.3rem;
+  text-align: center;
+}
+.dot {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.dot.on {
+  background: var(--good);
+}
+.duel-result {
+  font-weight: 900;
+}
+.duel-result.won {
+  color: var(--good);
+}
+.duel-result.lost {
+  color: var(--bad);
+}

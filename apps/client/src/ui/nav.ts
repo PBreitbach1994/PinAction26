@@ -13,6 +13,7 @@ export type Screen =
   | 'balls'
   | 'career'
   | 'challenges'
+  | 'online'
   | 'error';
 
 export const screen = signal<Screen>('loading');

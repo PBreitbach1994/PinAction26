@@ -12,6 +12,7 @@ import { ShotInfo } from './ShotInfo';
 
 const PROMPTS: Record<string, string> = {
   aiming: 'Line up, then press Bowl',
+  waiting: '',
   swinging: 'Press to set power… then again on the release line',
   rolling: 'Press to fast-forward',
   result: '',
@@ -52,10 +53,14 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
       {phase !== 'over' && (
         <div class="hud-bottom">
           {(phase === 'aiming' || phase === 'swinging') && <Meter />}
-          <button class="bowl" onPointerDown={(e) => (e.preventDefault(), ctl.press())}>
-            {phase === 'aiming' ? 'Bowl' : phase === 'swinging' ? (game.meter.value.phase === 'power' ? 'Power' : 'Release') : 'Next'}
-          </button>
-          <div class="prompt">{PROMPTS[phase]}</div>
+          {phase !== 'waiting' && (
+            <button class="bowl" onPointerDown={(e) => (e.preventDefault(), ctl.press())}>
+              {phase === 'aiming' ? 'Bowl' : phase === 'swinging' ? (game.meter.value.phase === 'power' ? 'Power' : 'Release') : 'Next'}
+            </button>
+          )}
+          <div class="prompt">
+            {phase === 'waiting' ? `Waiting for ${session.players[session.currentIndex]?.name ?? 'the next bowler'}…` : PROMPTS[phase]}
+          </div>
         </div>
       )}
       {phase === 'over' && match && <Results match={match} onAgain={onAgain} againLabel={againLabel} onMenu={() => navigate('menu')} />}

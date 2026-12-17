@@ -8,6 +8,7 @@ import { navigate, screen } from './ui/nav';
 import { settings, updateSettings } from './settings';
 import { sound } from './audio';
 import { refreshAccount, startSync } from './net/account';
+import { live, liveRoom, type LiveShot } from './net/live';
 import './styles.css';
 
 const controller = signal<GameController | null>(null);
@@ -58,6 +59,25 @@ async function boot() {
 
   if (new URLSearchParams(location.search).has('debug'))
     (window as unknown as { __pinaction: unknown }).__pinaction = { info: () => ctl.debugInfo() };
+  // Live games: other bowlers' shots go to the controller, and the game starts
+  // on every device when the host starts it (or straight away on rejoining).
+  let history: LiveShot[] = [];
+  let startedRoom: string | null = null;
+  live.on({ onHistory: (shots) => (history = shots), onShot: (shot) => ctl.receiveShot(shot) });
+  effect(() => {
+    const room = liveRoom.value;
+    if (!room) {
+      startedRoom = null;
+      return;
+    }
+    if (room.status === 'lobby' || startedRoom === room.code) return;
+    startedRoom = room.code;
+    const me = settings.peek().players.find((p) => p.isMe) ?? settings.peek().players[0];
+    ctl.startLive(room, history, { ...me, isMe: true });
+    history = [];
+    navigate('game');
+  });
+
   controller.value = ctl;
   navigate('menu');
 }

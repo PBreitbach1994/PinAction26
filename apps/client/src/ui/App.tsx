@@ -1,10 +1,12 @@
 import { hashSeed, laneSurfaceForLane, topographyForLane, type ChallengeDef } from '@pinaction/core';
 import { GameController } from '../game/controller';
 import { signedInUser } from '../net/account';
-import { api, type Career as CareerData, type GameDetail } from '../net/api';
+import { api, type Career as CareerData, type Duel, type GameDetail } from '../net/api';
 import { BallWall } from './BallWall';
 import { Career } from './Career';
 import { Challenges } from './Challenges';
+import { mySetup, Online } from './Online';
+import { live, liveRoom } from '../net/live';
 import { loadLocalGame } from '../net/localGame';
 import { settings, type SetupPlayer } from '../settings';
 import { Admin } from './Admin';
@@ -96,6 +98,21 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
     again.label = 'Back to career';
     navigate('game');
   };
+  /** Bowls (or continues) my game in a duel. */
+  const bowlDuel = async (d: Duel) => {
+    const saved = loadLocalGame();
+    if (saved && !saved.synced) {
+      if (!window.confirm('Bowl your duel? Your unfinished quick game will be marked as abandoned.')) return;
+      GameController.abandonSaved(saved);
+    }
+    const id = d.me.gameId ?? (await api.duelGame(d.id, mySetup()));
+    const me = settings.value.players.find((p) => p.isMe) ?? settings.value.players[0];
+    ctl.resumeFromServer(await api.game(id), { players: [{ isMe: true, bag: me.bag }] });
+    again.run = () => navigate('online');
+    again.label = 'Back to duels';
+    navigate('game');
+  };
+
   const resume = () => {
     const saved = loadLocalGame();
     if (!saved) return;
@@ -112,7 +129,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
 
   return (
     <>
-      {s === 'menu' && <Menu onResume={resume} />}
+      {s === 'menu' && <Menu onResume={resume} onRejoin={liveRoom.value?.status === 'playing' ? () => navigate('game') : undefined} />}
       {s === 'setup' && <Setup onStart={start} />}
       {s === 'settings' && <SettingsScreen />}
       {s === 'help' && <Help />}
@@ -127,7 +144,14 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       )}
       {s === 'career' && <Career onBowl={(id, c) => void bowlCareer(id, c)} />}
       {s === 'challenges' && <Challenges onPlay={playChallenge} />}
-      {s === 'game' && <Hud ctl={ctl} onAgain={() => again.run()} againLabel={again.label} />}
+      {s === 'online' && <Online onBowlDuel={(d) => void bowlDuel(d)} />}
+      {s === 'game' && (
+        <Hud
+          ctl={ctl}
+          onAgain={() => (ctl.session?.kind === 'live' ? (live.leave(), navigate('online')) : again.run())}
+          againLabel={ctl.session?.kind === 'live' ? 'Back to online' : again.label}
+        />
+      )}
     </>
   );
 }

@@ -6,6 +6,8 @@ import {
   createOilGrid,
   FLAT,
   getOilPattern,
+  laneSurfaceForLane,
+  topographyForLane,
   getStyle,
   Match,
   maxChallengeScore,
@@ -27,6 +29,7 @@ import {
 import { queue } from '../net/account';
 import { api } from '../net/api';
 import { saveLocalGame, type LocalGame } from '../net/localGame';
+import { live, type LiveRoom, type LiveShot } from '../net/live';
 import { celebrationFor, type Celebration } from './celebrations';
 
 /** One ball in a bowler's bag: which ball, and how it is drilled and surfaced. */
@@ -77,7 +80,9 @@ export interface ShotSummary {
  * and what a result means.
  */
 export interface BowlSession {
-  readonly kind: 'match' | 'challenge';
+  readonly kind: 'match' | 'challenge' | 'live';
+  /** False while someone else (on another device) is bowling. */
+  canBowl?(): boolean;
   readonly players: ClientPlayer[];
   readonly currentIndex: number;
   readonly oil: OilGrid;
@@ -212,5 +217,69 @@ export class ChallengeSession implements BowlSession {
     } catch (err) {
       challengeState.value = { ...challengeState.value!, result: { score: total, max, error: (err as Error).message } };
     }
+  }
+}
+
+/**
+ * A live game: every bowler on their own device. The local copy of the match
+ * follows the server's shots; this device bowls only on its own turns.
+ */
+export class LiveSession implements BowlSession {
+  readonly kind = 'live';
+  readonly match: Match;
+  readonly players: ClientPlayer[];
+  readonly topography: LaneTopography;
+  readonly surface: LaneSurface;
+  readonly mySeat: number;
+  /** Shots applied so far (the next shot's seq). */
+  seq = 0;
+
+  constructor(room: LiveRoom, history: LiveShot[], me: ClientPlayer) {
+    this.mySeat = room.seats.findIndex((s) => s.isYou);
+    this.players = room.seats.map((s, i) =>
+      i === this.mySeat
+        ? { ...me, name: s.name, styleId: s.styleId, hand: s.hand, isMe: true, bumpers: false }
+        : { name: s.name, styleId: s.styleId, hand: s.hand, ballId: s.ballId, bumpers: false },
+    );
+    this.match = new Match(this.players, room.patternId);
+    this.topography = room.lane ? topographyForLane(room.lane) : FLAT;
+    this.surface = room.lane ? laneSurfaceForLane(room.lane) : LANE_SURFACES.synthetic;
+    for (const shot of history) this.apply(shot);
+  }
+
+  get currentIndex() {
+    return this.match.current;
+  }
+  get oil() {
+    return this.match.oil;
+  }
+  get isOver() {
+    return this.match.isOver;
+  }
+  canBowl() {
+    return !this.isOver && this.match.current === this.mySeat;
+  }
+  placementsForNextBall() {
+    return this.match.placementsForNextBall();
+  }
+  pinsForNextBall() {
+    return this.match.pinsForNextBall();
+  }
+
+  /** Applies a shot from the server (catch-up or another bowler's). */
+  apply(shot: LiveShot): ShotSummary {
+    if (shot.seq !== this.seq) return { celebration: null, gutter: false };
+    const outcome = this.match.recordShotRecord(shot.record);
+    this.seq++;
+    return { celebration: celebrationFor(outcome.events, outcome.streak, outcome.roll.pins), gutter: outcome.events.includes('gutter') };
+  }
+
+  /** My own shot: apply it and send it to the server. */
+  record(result: ShotResult, thrown: ThrowParams | null): ShotSummary {
+    const record = toShotRecord(result);
+    const seq = this.seq;
+    const summary = this.apply({ seq, seat: this.mySeat, throw: thrown, record, analysis: result.analysis });
+    if (thrown) live.shot(seq, thrown, record, result.analysis);
+    return summary;
   }
 }

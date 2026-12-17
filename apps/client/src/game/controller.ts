@@ -32,11 +32,21 @@ import type { Celebration } from './celebrations';
 import { newLocalId, saveLocalGame, type LocalGame } from '../net/localGame';
 import { queue } from '../net/account';
 import type { GameDetail } from '../net/api';
-import { bagFor, bowlerFor, ChallengeSession, MatchSession, type BagBall, type BowlSession, type ClientPlayer } from './session';
+import {
+  bagFor,
+  bowlerFor,
+  ChallengeSession,
+  LiveSession,
+  MatchSession,
+  type BagBall,
+  type BowlSession,
+  type ClientPlayer,
+} from './session';
+import type { LiveRoom, LiveShot } from '../net/live';
 
 export type { ClientPlayer, BagBall } from './session';
 
-export type Phase = 'aiming' | 'swinging' | 'rolling' | 'result' | 'over';
+export type Phase = 'aiming' | 'waiting' | 'swinging' | 'rolling' | 'result' | 'over';
 
 export interface LastShot {
   analysis: ShotAnalysis;
@@ -97,7 +107,72 @@ export class GameController {
 
   /** The current game's rules, when a game (not a challenge) is being bowled. */
   get match(): Match | null {
-    return this.session instanceof MatchSession ? this.session.match : null;
+    return this.session instanceof MatchSession || this.session instanceof LiveSession ? this.session.match : null;
+  }
+
+  /** Other bowlers' shots waiting to be shown (live games). */
+  private remoteQueue: LiveShot[] = [];
+  private remoteShot: LiveShot | null = null;
+
+  /** Starts (or rejoins) a live game. */
+  startLive(room: LiveRoom, history: LiveShot[], me: ClientPlayer) {
+    this.remoteQueue = [];
+    this.remoteShot = null;
+    this.begin(new LiveSession(room, history, me));
+  }
+
+  /** A shot arrived from the server. Other bowlers' shots are replayed here. */
+  receiveShot(shot: LiveShot) {
+    const s = this.session;
+    if (!(s instanceof LiveSession) || shot.seq < s.seq) return; // ours, or already applied
+    this.remoteQueue.push(shot);
+  }
+
+  /** Replays the next queued remote shot, if the lane is free. */
+  private playQueuedRemote() {
+    const s = this.session as LiveSession;
+    const shot = this.remoteQueue.shift();
+    if (!shot) return;
+    if (shot.seq !== s.seq) return; // stale
+    if (!shot.throw) {
+      // A forfeited ball: nothing to roll.
+      this.showRemoteResult(shot, null);
+      return;
+    }
+    this.remoteShot = shot;
+    this.sim.setPins(s.placementsForNextBall());
+    this.scene.setBall(shot.throw.ballId);
+    this.sim.throwBall(shot.throw);
+    this.accumulator = 0;
+    this.fastForward = false;
+    game.phase.value = 'rolling';
+    this.scene.setCamera('follow');
+    this.scene.setTrail(null);
+  }
+
+  private showRemoteResult(shot: LiveShot, simulatedStanding: number[] | null) {
+    const s = this.session as LiveSession;
+    const summary = s.apply(shot);
+    // The server's result is the truth. If this device's simulation came out
+    // differently (possible across browsers), show the real pins.
+    const same = simulatedStanding && simulatedStanding.join() === [...shot.record.standing].sort((a, b) => a - b).join();
+    if (!same) this.sim.setPins(shot.record.placements);
+    const c = summary.celebration;
+    game.celebration.value = c ? { ...c, id: ++this.celebrationId } : null;
+    if (c && c.intensity > 0) sound.cheer(c.intensity);
+    if (summary.gutter) sound.groan();
+    if (shot.analysis && shot.throw) {
+      game.lastShot.value = {
+        analysis: shot.analysis as ShotAnalysis,
+        release: { launchErrorDeg: shot.throw.launchErrorDeg, revFactor: 1, rating: 'good' },
+        pinsDown: 0,
+        power: 0,
+      };
+    }
+    this.remoteShot = null;
+    this.resultTimer = 0;
+    game.phase.value = 'result';
+    this.bump();
   }
 
   /** How the current game is saved (null for challenges and the rack behind the menu). */
@@ -241,10 +316,11 @@ export class GameController {
     this.meter = new TimingMeter({ fallTime: bowlerFor(player).meterFallTime });
     this.pendingThrow = null;
     this.fastForward = false;
+    const mine = s.canBowl ? s.canBowl() : true;
     batch(() => {
       game.aim.value = { ...this.aims[s.currentIndex] };
       game.bagIndex.value = this.bagIndex[s.currentIndex] ?? 0;
-      game.phase.value = 'aiming';
+      game.phase.value = mine ? 'aiming' : 'waiting';
       game.coach.value = null;
       game.meter.value = { phase: 'idle', position: 0, power: 0 };
     });
@@ -312,6 +388,8 @@ export class GameController {
       if (done) this.release();
     } else if (phase === 'rolling') {
       this.fastForward = true;
+    } else if (phase === 'waiting') {
+      return;
     } else if (phase === 'result') {
       this.resultTimer = RESULT_PAUSE; // skip the pause
     }
@@ -352,6 +430,12 @@ export class GameController {
   private finishShot() {
     const s = this.session!;
     const result = this.sim.result();
+    if (this.remoteShot) {
+      sound.stopRolling();
+      this.scene.setTrail(result.path);
+      this.showRemoteResult(this.remoteShot, result.standing);
+      return;
+    }
     const pinsBefore = s.pinsForNextBall().length;
     const summary = s.record(result, this.pendingThrow?.params ?? null);
     sound.stopRolling();
@@ -414,6 +498,7 @@ export class GameController {
       this.resultTimer += dt;
       if (this.resultTimer >= RESULT_PAUSE) this.prepareBall();
     }
+    if (phase === 'waiting' && this.remoteQueue.length) this.playQueuedRemote();
     if (phase === 'rolling' || phase === 'result' || phase === 'over') {
       this.scene.syncBall(this.sim.ballPose());
       this.scene.syncPins(this.sim.pinPoses());

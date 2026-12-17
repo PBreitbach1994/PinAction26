@@ -3,12 +3,9 @@ import { loadLocalGame } from '../net/localGame';
 import { AccountBar } from './AccountBar';
 import { navigate } from './nav';
 
-const COMING = [
-  { icon: '🌐', title: 'Online', text: 'Live head-to-head matches, or bowl now and compare scores later.' },
-  { icon: '📅', title: 'Leagues & tournaments', text: 'Weekly league nights with handicaps, plus bracket tournaments.' },
-];
+const COMING = [{ icon: '📅', title: 'Leagues & tournaments', text: 'Weekly league nights with handicaps, plus bracket tournaments.' }];
 
-export function Menu({ onResume }: { onResume: () => void }) {
+export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: () => void }) {
   const saved = loadLocalGame();
   const a = account.value;
   const signedIn = a.status === 'signed-in';
@@ -23,6 +20,11 @@ export function Menu({ onResume }: { onResume: () => void }) {
       <p class="tagline">3D bowling with real lane physics</p>
       <AccountBar />
       <div class="menu-buttons">
+        {onRejoin && (
+          <button class="primary big" onClick={onRejoin}>
+            Rejoin live game
+          </button>
+        )}
         {!locked && saved && (
           <button class="primary big" onClick={onResume}>
             Resume game <span class="small">({saved.players.map((p) => p.name).join(', ')})</span>
@@ -39,6 +41,7 @@ export function Menu({ onResume }: { onResume: () => void }) {
             <button onClick={() => navigate('challenges')}>🎯 Challenges</button>
           </div>
         )}
+        {signedIn && <button onClick={() => navigate('online')}>🌐 Online: live & duels</button>}
         <button onClick={() => navigate('balls')}>🎳 Ball wall</button>
         {signedIn && (
           <div class="menu-row">
