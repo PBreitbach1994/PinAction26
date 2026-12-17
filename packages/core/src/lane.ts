@@ -1,4 +1,5 @@
 import { FT, IN } from './units';
+import { dsin } from './dmath';
 
 /**
  * Lane geometry, from USBC specifications.
@@ -55,7 +56,7 @@ export function mirrorBoard(board: number): number {
 }
 
 export const PIN_SPACING = 12 * IN;
-const ROW = PIN_SPACING * Math.sin(Math.PI / 3);
+const ROW = PIN_SPACING * dsin(Math.PI / 3);
 
 /** Pin spots, index 0 = pin 1 (head pin). Pin 7 is the back-left corner, pin 10 back-right. */
 export const PIN_SPOTS: ReadonlyArray<{ x: number; z: number }> = [

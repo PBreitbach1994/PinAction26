@@ -3,6 +3,7 @@ import { getOilPattern, Match, type PlayerSetup, type ShotRecord } from '@pinact
 import { z } from 'zod';
 import { transaction, type Pool } from './db';
 import { addRollTrusted } from './repo';
+import type { Replayer } from './replayer';
 import { analysisSchema, ballId, hand, patternId, shotRecordSchema, styleId, throwSchema } from './schemas';
 
 /**
@@ -40,6 +41,8 @@ export interface Shot {
   record: ShotRecord;
   analysis: unknown;
   forfeit?: boolean;
+  /** The server's replay disagreed with the thrower's device; `record` is the server's. */
+  corrected?: boolean;
 }
 
 interface Room {
@@ -81,9 +84,11 @@ export class LiveRooms {
   /** Which room each connected peer is in. */
   private peerRoom = new Map<Peer, string>();
 
+  private closed = false;
+
   constructor(
     private pool: Pool,
-    private opts: { forfeitAfterMs?: number } = {},
+    private opts: { forfeitAfterMs?: number; replayer?: Replayer } = {},
   ) {}
 
   private send(p: Peer, msg: unknown) {
@@ -217,14 +222,22 @@ export class LiveRooms {
   }
 
   /** Saves a ball (rules checked by the same code as every game), then tells everyone. */
-  private async record(room: Room, shot: Shot, peer?: Peer) {
+  private async record(room: Room, shotIn: Shot, peer?: Peer) {
+    let shot = shotIn;
     try {
-      await addRollTrusted(this.pool, room.gameId!, {
-        seq: shot.seq,
-        record: shot.record,
-        throw: shot.throw as never,
-        analysis: shot.analysis as never,
-      });
+      const saved = await addRollTrusted(
+        this.pool,
+        room.gameId!,
+        {
+          seq: shot.seq,
+          record: shot.record,
+          throw: shot.throw as never,
+          analysis: shot.analysis as never,
+        },
+        this.opts.replayer,
+      );
+      // The server's replay is the result everyone sees (the thrower's device included).
+      if (saved.corrected) shot = { ...shot, record: saved.record, corrected: true };
       room.match!.recordShotRecord(shot.record);
     } catch (err) {
       if (peer) this.error(peer, (err as Error).message);
@@ -243,6 +256,7 @@ export class LiveRooms {
    * others aren't stuck. They can rejoin at any time.
    */
   private checkForfeit(room: Room) {
+    if (this.closed) return;
     if (room.forfeitTimer) clearTimeout(room.forfeitTimer);
     room.forfeitTimer = null;
     if (room.status !== 'playing' || !room.match) return;
@@ -259,7 +273,11 @@ export class LiveRooms {
     if (!m || m.isOver || room.seats[m.current].peers.size > 0) return this.checkForfeit(room);
     const placements = m.placementsForNextBall();
     const record: ShotRecord = { standing: placements.map((p) => p.num), placements, gutter: false, track: [] };
+    const before = room.shots.length;
     await this.record(room, { seq: room.shots.length, seat: m.current, throw: null, record, analysis: null, forfeit: true });
+    // If saving failed (say the database is down), stop: retrying at once would
+    // spin. The next connect or disconnect re-arms the timer.
+    if (this.closed || room.shots.length === before) return;
     // record() re-arms the timer if the same absent bowler is still up; make the next one immediate.
     if (room.forfeitTimer && room.seats[m.current]?.peers.size === 0) {
       clearTimeout(room.forfeitTimer);
@@ -299,18 +317,21 @@ export class LiveRooms {
 
   /** For tests and shutdown. */
   close() {
-    for (const r of this.rooms.values()) if (r.forfeitTimer) clearTimeout(r.forfeitTimer);
+    this.closed = true;
+    for (const r of this.rooms.values()) {
+      if (r.forfeitTimer) clearTimeout(r.forfeitTimer);
+      r.forfeitTimer = null;
+    }
   }
 }
 
 async function createLiveGame(pool: Pool, room: Room, players: PlayerSetup[]): Promise<string> {
   if (getOilPattern(room.patternId).id !== room.patternId) throw new Error('Unknown pattern');
   return transaction(pool, async (c) => {
-    const { rows } = await c.query<{ id: string }>(`insert into games (owner_id, pattern_id, live_room) values ($1, $2, $3) returning id`, [
-      room.seats[0].userId,
-      room.patternId,
-      room.code,
-    ]);
+    const { rows } = await c.query<{ id: string }>(
+      `insert into games (owner_id, pattern_id, live_room, lane) values ($1, $2, $3, $4) returning id`,
+      [room.seats[0].userId, room.patternId, room.code, room.lane],
+    );
     for (const [slot, p] of players.entries()) {
       await c.query(
         `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers) values ($1, $2, $3, $4, $5, $6, $7, false)`,

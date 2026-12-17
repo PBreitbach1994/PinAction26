@@ -222,4 +222,17 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table games add column tournament_match_id uuid references tournament_matches(id) on delete set null;
     `,
   },
+  {
+    name: '007_lanes_and_verified_balls',
+    sql: `
+      -- The lane a game is bowled on (1-24; 0 = a flat practice lane). Its tilt,
+      -- crown and surface come from the number, so the server can replay balls.
+      alter table games add column lane smallint not null default 0 check (lane between 0 and 24);
+      -- Whether the server replayed the ball's physics itself (false: saved by an
+      -- older version, which sent only the result).
+      alter table rolls add column verified boolean not null default false;
+      -- Balls where the bowler's device and the server disagreed (the server's result was kept).
+      alter table rolls add column device_record jsonb;
+    `,
+  },
 ];

@@ -1,13 +1,24 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type WebSocket from 'ws';
-import type { ShotRecord } from '@pinaction/core';
+import type { PlayerSetup, ShotRecord, ThrowParams } from '@pinaction/core';
+import { inlineReplayer, type Replayer } from '../src/replayer';
 import { createTestApp } from './helpers';
 
+/**
+ * These tests are about the room (turns, rejoining, forfeits), so the
+ * server's physics is replaced by "every ball is a strike", which lets them
+ * script the game. One test switches the real replay on.
+ */
+let physics = false;
+const replayer: Replayer = {
+  replay: (job) => (physics ? inlineReplayer().replay(job) : Promise.resolve(STRIKE)),
+  close: async () => {},
+};
 let t: Awaited<ReturnType<typeof createTestApp>>;
 let app: FastifyInstance;
 beforeAll(async () => {
-  t = await createTestApp(true, false, { liveForfeitAfterMs: 150 });
+  t = await createTestApp(true, false, { liveForfeitAfterMs: 150, replayer });
   app = t.app;
 });
 const open: WebSocket[] = [];
@@ -138,9 +149,9 @@ describe('live rooms', () => {
     const after = await bob.next((m) => m.t === 'room' && (m.room as { seq: number }).seq === 1);
     expect((after.room as { current: number }).current).toBe(1);
 
-    // An impossible ball is rejected by the rules.
-    bob.send(shot(1, { standing: [11 as never], placements: [], gutter: false, track: [] }));
-    expect((await bob.next((m) => m.t === 'error')).message).toBeTruthy();
+    // A throw the bowler's style can't produce is refused.
+    bob.send({ ...shot(1), throw: { ...throwParams, revRpm: 900 } });
+    expect((await bob.next((m) => m.t === 'error')).message).toMatch(/Throw refused: 900 rpm/);
 
     // Bowl the rest: strikes all round (12 each). Ask the server whose turn it
     // is each time: in the 10th frame a striker throws three in a row.
@@ -193,6 +204,41 @@ describe('live rooms', () => {
     expect((forfeit.shot as { record: ShotRecord }).record.standing).toHaveLength(10);
     await cy.next((m) => m.t === 'room' && (m.room as { current: number }).current === 0, 3000);
     cy.ws.terminate();
+  });
+
+  it("with the throw, the server replays the ball and everyone (the thrower too) sees the server's pins", async () => {
+    const ann = await connect('ann2@example.com');
+    ann.send({ t: 'create', patternId: 'house-40', lane: 3, setup });
+    const { room: r1 } = await room(ann);
+    const bob = await connect('bob2@example.com');
+    bob.send({ t: 'join', code: r1.code, setup });
+    await room(bob);
+    ann.send({ t: 'start' });
+    await bob.next((m) => m.t === 'room' && (m.room as { status: string }).status === 'playing');
+
+    // Ann's device claims a strike from a throw aimed at board 3: far from the pocket.
+    const wide = { ...throwParams, targetBoard: 3 };
+    const players = [
+      { name: 'Ann2', ...setup, bumpers: false },
+      { name: 'Bob2', ...setup, bumpers: false },
+    ] as PlayerSetup[];
+    physics = true;
+    const truth = await inlineReplayer().replay({
+      setups: players,
+      patternId: 'house-40',
+      records: [],
+      lane: 3,
+      throw: wide as ThrowParams,
+    });
+    expect(truth.standing.length).toBeGreaterThan(0);
+
+    ann.send({ ...shot(0, STRIKE), throw: wide });
+    const toAnn = await ann.next((m) => m.t === 'shot');
+    const toBob = await bob.next((m) => m.t === 'shot');
+    expect(toAnn).toEqual(toBob);
+    expect(toBob.shot).toMatchObject({ seq: 0, corrected: true });
+    expect((toBob.shot as { record: ShotRecord }).record.standing).toEqual(truth.standing);
+    physics = false;
   });
 
   it('a full room and an unknown code are refused', async () => {

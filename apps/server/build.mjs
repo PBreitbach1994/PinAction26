@@ -1,9 +1,11 @@
 // Bundles the server (and the core package it uses) into one file for the container.
 import { build } from 'esbuild';
 
+// The server, and the worker thread that replays throws (replayer.ts).
 await build({
-  entryPoints: ['src/main.ts'],
-  outfile: 'dist/server.mjs',
+  entryPoints: { server: 'src/main.ts', 'replay-worker': 'src/replayWorker.ts' },
+  outdir: 'dist',
+  outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
   target: 'node22',

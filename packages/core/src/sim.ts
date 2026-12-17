@@ -1,4 +1,4 @@
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { getBall, type BallSetup, type BallSpec } from './balls';
 import { BallBody, coreOrientation, principalInertia } from './ballDynamics';
 import { COVER_PHYSICS, CONTACT, contactFriction, LANE_SURFACES, type LaneSurface } from './contact';
@@ -26,6 +26,7 @@ import { oilAt, type OilGrid } from './oil';
 import { BALL_RADIUS, ballMass, handBoardToX, releaseState, type ThrowParams, type Vec3 } from './throw';
 import type { Hand } from './bowler';
 import { FT, G, IN, MPH, toMph } from './units';
+import { datan2, dcos, dhypot, dsin, dtan } from './dmath';
 
 export type Rapier = typeof RAPIER;
 
@@ -106,7 +107,7 @@ export function pinHullPoints(): Float32Array {
     const offset = h === 0 ? 0 : Math.PI / bodySegs;
     for (let s = 0; s < segs; s++) {
       const a = (s / segs) * Math.PI * 2 + offset;
-      pts.push(Math.cos(a) * r * IN, h * IN, Math.sin(a) * r * IN);
+      pts.push(dcos(a) * r * IN, h * IN, dsin(a) * r * IN);
     }
   }
   pts.push(0, PIN_HEIGHT, 0);
@@ -169,7 +170,8 @@ export const PIN_FRICTION = 0.25;
  * verification).
  */
 export class LaneSim {
-  readonly world: RAPIER.World;
+  /** Rebuilt before every ball (see setPins), so read it fresh rather than keeping it. */
+  world: RAPIER.World;
   private R: Rapier;
   private pins: (RAPIER.RigidBody | null)[] = new Array(10).fill(null);
   private ball: RAPIER.RigidBody | null = null;
@@ -198,11 +200,42 @@ export class LaneSim {
   constructor(R: Rapier, oil: OilGrid) {
     this.R = R;
     this.oil = oil;
-    this.world = new R.World({ x: 0, y: -G, z: 0 });
-    this.world.timestep = SIM_DT;
-    this.world.numSolverIterations = 8;
+    this.world = this.newWorld();
     this.eventQueue = new R.EventQueue(true);
     this.buildLane();
+  }
+
+  private newWorld() {
+    const w = new this.R.World({ x: 0, y: -G, z: 0 });
+    w.timestep = SIM_DT;
+    w.numSolverIterations = 8;
+    return w;
+  }
+
+  /**
+   * Starts a brand-new physics world. Rapier is deterministic for the same
+   * sequence of calls on a fresh world, but its internal state (contact
+   * caches, island order, handle reuse) depends on everything simulated
+   * before. Rebuilding before every ball makes each ball's outcome depend
+   * only on the ball itself, the pins and the lane, so the server can replay
+   * any single ball and get the same pins.
+   */
+  private rebuildWorld() {
+    this.world.free();
+    this.world = this.newWorld();
+    this.handles.clear();
+    this.bumperColliders = [];
+    this.ball = null;
+    this.body = null;
+    this.pins.fill(null);
+    this.buildLane();
+    for (const c of this.bumperColliders) c.setEnabled(this.bumpersOn);
+  }
+
+  /** Frees the physics engine's memory. The sim can't be used afterwards. */
+  dispose() {
+    this.world.free();
+    this.eventQueue.free();
   }
 
   setOil(oil: OilGrid) {
@@ -301,17 +334,6 @@ export class LaneSim {
     this.ball = null;
   }
 
-  private clearPins() {
-    for (let i = 0; i < 10; i++) {
-      const p = this.pins[i];
-      if (p) {
-        this.handles.delete(p.handle);
-        this.world.removeRigidBody(p);
-      }
-      this.pins[i] = null;
-    }
-  }
-
   /** Full rack of ten. */
   static fullRack(): PinPlacement[] {
     return PIN_SPOTS.map((s, i) => ({ num: i + 1, x: s.x, z: s.z }));
@@ -319,8 +341,7 @@ export class LaneSim {
 
   /** Sets the pins for the next ball. */
   setPins(placements: PinPlacement[]) {
-    this.removeBall();
-    this.clearPins();
+    this.rebuildWorld();
     const R = this.R;
     const hull = pinHullPoints();
     for (const p of placements) {
@@ -360,7 +381,7 @@ export class LaneSim {
     // The spin axis at release passes through the bowler's PAP; the layout
     // places the core relative to it.
     const w = s.angvel;
-    const wl = Math.hypot(w.x, w.y, w.z);
+    const wl = dhypot(w.x, w.y, w.z);
     const axis = wl > 1e-6 ? { x: w.x / wl, y: w.y / wl, z: w.z / wl } : { x: -1, y: 0, z: 0 };
     const travel = s.linvel;
     this.body = new BallBody({
@@ -441,7 +462,7 @@ export class LaneSim {
       b.surfaceOil[patch] += CONTACT.transferPerStep * (laneOil * this.laneSurface.oilHold - ballOil);
       if (p.z < -0.05) b.touched[patch] = 1;
       // Rolling resistance and the lane's slope (topography).
-      const speed = Math.hypot(b.vel.x, b.vel.z);
+      const speed = dhypot(b.vel.x, b.vel.z);
       let jx = 0;
       let jz = 0;
       if (speed > 0.01) {
@@ -475,10 +496,11 @@ export class LaneSim {
     const w = b.angvel();
     const sx = v.x + BALL_RADIUS * w.z;
     const sz = v.z - BALL_RADIUS * w.x;
-    const slip = Math.hypot(sx, sz);
+    const slip = dhypot(sx, sz);
     if (slip < 1e-4) return;
     const m = ballMass(this.ballSpec.weightLb);
-    const I = m * (this.ballSpec.rg * IN) ** 2;
+    const rg = this.ballSpec.rg * IN;
+    const I = m * rg * rg;
     const mu = COVER_PHYSICS[this.ballSpec.coverstock].muDry * this.laneSurface.dryFactor;
     const J = Math.min(mu * m * G * SIM_DT, slip / (1 / m + (BALL_RADIUS * BALL_RADIUS) / I));
     const jx = (-sx / slip) * J;
@@ -528,12 +550,12 @@ export class LaneSim {
     }
     if (this.reachedPinsAt === null && p.z <= HEADPIN_Z + 0.3) {
       this.reachedPinsAt = this.time;
-      this.analysis.impactSpeedMph = toMph(Math.hypot(v.x, v.z));
+      this.analysis.impactSpeedMph = toMph(dhypot(v.x, v.z));
       this.analysis.boardAtPins = handBoard(p.x);
       // Measured 0.3 m before the head pin, so pin contact has not yet changed it.
       // Entry angle: positive when the ball is moving inward (hooking towards the pocket).
       const inward = hand === 'right' ? -v.x : v.x;
-      this.analysis.entryAngleDeg = (Math.atan2(inward, -v.z) * 180) / Math.PI;
+      this.analysis.entryAngleDeg = (datan2(inward, -v.z) * 180) / Math.PI;
     }
     // Ball in the pit: take it out of the world.
     if (!this.ballGone && (p.y < -PIT_DEPTH + BALL_RADIUS + 0.05 || p.z < PIT_END_Z + 0.2) && p.z < PIN_DECK_END_Z) {
@@ -542,7 +564,7 @@ export class LaneSim {
     // Safety net: a ball that somehow left the world ends the shot now.
     if (p.y < OUT_OF_WORLD_Y && this.reachedPinsAt === null) this.reachedPinsAt = this.time;
     // Ball stopped dead on the lane (too slow): end the shot.
-    if (this.reachedPinsAt === null && this.time > 1 && Math.hypot(v.x, v.z) < 0.05) this.reachedPinsAt = this.time;
+    if (this.reachedPinsAt === null && this.time > 1 && dhypot(v.x, v.z) < 0.05) this.reachedPinsAt = this.time;
   }
 
   /** True once the ball has reached the pins and everything has stopped moving (or time ran out). */
@@ -557,7 +579,7 @@ export class LaneSim {
       if (p.translation().y < -PIT_DEPTH + 0.3) continue; // in the pit, doesn't matter
       const lv = p.linvel();
       const av = p.angvel();
-      if (Math.hypot(lv.x, lv.y, lv.z) > 0.03 || Math.hypot(av.x, av.y, av.z) > 0.15) return false;
+      if (dhypot(lv.x, lv.y, lv.z) > 0.03 || dhypot(av.x, av.y, av.z) > 0.15) return false;
     }
     return true;
   }
@@ -665,9 +687,9 @@ export class LaneSim {
     const back = 1.2; // start this far in front of the head pin
     const a = (opts.entryAngleDeg * Math.PI) / 180;
     const inward = hand === 'right' ? -1 : 1; // inward = towards the far side
-    const x = handBoardToX(opts.board, hand) - inward * Math.tan(a) * back;
+    const x = handBoardToX(opts.board, hand) - inward * dtan(a) * back;
     const speed = opts.speedMph * MPH;
-    const v = { x: inward * Math.sin(a) * speed, y: 0, z: -Math.cos(a) * speed };
+    const v = { x: inward * dsin(a) * speed, y: 0, z: -dcos(a) * speed };
     b.setTranslation({ x, y: BALL_RADIUS, z: HEADPIN_Z + back }, true);
     b.setLinvel(v, true);
     // Rolling: w x (0,-R,0) = -v  =>  w = (v.z / R, 0, -v.x / R)... (see releaseState)

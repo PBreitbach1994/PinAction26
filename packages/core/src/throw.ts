@@ -2,6 +2,7 @@ import { ARROWS_DISTANCE, boardToX, mirrorBoard } from './lane';
 import type { Hand } from './bowler';
 import type { BallSetup } from './balls';
 import { DEG, IN, LB, MPH, RPM } from './units';
+import { dcos, dhypot, dsin } from './dmath';
 
 /**
  * Everything needed to reproduce a delivery. Throws are plain data, so the
@@ -49,7 +50,7 @@ export function releaseState(t: ThrowParams): { position: Vec3; linvel: Vec3; an
   // Direction from the laydown point through the target.
   let dx = xt - x0;
   let dz = -ARROWS_DISTANCE;
-  const len = Math.hypot(dx, dz);
+  const len = dhypot(dx, dz);
   dx /= len;
   dz /= len;
   // Release error rotates the launch direction. Outward = towards the hand
@@ -58,8 +59,8 @@ export function releaseState(t: ThrowParams): { position: Vec3; linvel: Vec3; an
   const err = t.launchErrorDeg * DEG * outward;
   // Rotating (dx, dz) about +y by angle a: x' = x cos a + z sin a, z' = -x sin a + z cos a.
   // We want a positive error to move +x, i.e. rotate so dx increases.
-  const ca = Math.cos(-err);
-  const sa = Math.sin(-err);
+  const ca = dcos(-err);
+  const sa = dsin(-err);
   const rdx = dx * ca + dz * sa;
   const rdz = -dx * sa + dz * ca;
   dx = rdx;
@@ -78,8 +79,8 @@ export function releaseState(t: ThrowParams): { position: Vec3; linvel: Vec3; an
   const rot = t.axisRotationDeg * DEG;
   const tilt = t.axisTiltDeg * DEG;
   const h = {
-    x: Math.cos(rot) * fwd.x + Math.sin(rot) * side.x,
-    z: Math.cos(rot) * fwd.z + Math.sin(rot) * side.z,
+    x: dcos(rot) * fwd.x + dsin(rot) * side.x,
+    z: dcos(rot) * fwd.z + dsin(rot) * side.z,
   };
   const w = t.revRpm * RPM;
   // Axis tilt raises the PAP (the axis end on the bowler's hand side). For a
@@ -87,7 +88,7 @@ export function releaseState(t: ThrowParams): { position: Vec3; linvel: Vec3; an
   // vertical part is negative; a left-hander's is the mirror image (spin is
   // a pseudovector, so the mirror flips its vertical part).
   const tiltSign = t.hand === 'right' ? -1 : 1;
-  const angvel = { x: w * Math.cos(tilt) * h.x, y: tiltSign * w * Math.sin(tilt), z: w * Math.cos(tilt) * h.z };
+  const angvel = { x: w * dcos(tilt) * h.x, y: tiltSign * w * dsin(tilt), z: w * dcos(tilt) * h.z };
 
   return { position: { x: x0, y: BALL_RADIUS, z: -0.05 }, linvel, angvel };
 }

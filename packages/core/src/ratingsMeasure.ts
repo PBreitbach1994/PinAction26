@@ -39,7 +39,7 @@ export interface BallRating {
 export function measureBall(R: Rapier, ballId: string): RawMeasure {
   const sim = new LaneSim(R, createOilGrid(getOilPattern(REFERENCE_PATTERN)));
   const a = sim.simulateToPins({ ...REFERENCE_SHOT, ballId });
-  sim.world.free();
+  sim.dispose();
   // The straight line from laydown through the target (15 ft), extended to the pins (60 ft).
   const straightBoard = REFERENCE_SHOT.laydownBoard + (REFERENCE_SHOT.targetBoard - REFERENCE_SHOT.laydownBoard) * 4;
   return { hookBoards: a.boardAtPins - straightBoard, lengthFt: a.breakpointFt, entryDeg: a.entryAngleDeg };

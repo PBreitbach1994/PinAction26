@@ -59,7 +59,7 @@ export function solve(R: Rapier, req: CoachRequest): CoachReply {
       },
     };
   } finally {
-    probe.world.free();
+    probe.dispose();
   }
 }
 

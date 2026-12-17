@@ -1,7 +1,8 @@
-import { frameTotals, gameStats, isGameComplete, Match, type PlayerSetup, type ShotRecord } from '@pinaction/core';
+import { frameTotals, gameStats, implausibleThrow, isGameComplete, Match, type PlayerSetup, type ShotRecord } from '@pinaction/core';
+import type { Replayer } from './replayer';
 import type { z } from 'zod';
 import { transaction, type Db, type Pool } from './db';
-import { onGameComplete } from './career';
+import { arsenal, onGameComplete } from './career';
 import { onDuelGameComplete } from './duels';
 import { onTournamentGameComplete } from './tournaments';
 import type { addRollSchema, createGameSchema, listGamesSchema, preferencesSchema } from './schemas';
@@ -74,9 +75,10 @@ type CreateGame = z.infer<typeof createGameSchema>;
 
 export async function createGame(pool: Pool, ownerId: string, input: CreateGame): Promise<string> {
   return transaction(pool, async (c) => {
-    const { rows } = await c.query<{ id: string }>(`insert into games (owner_id, pattern_id) values ($1, $2) returning id`, [
+    const { rows } = await c.query<{ id: string }>(`insert into games (owner_id, pattern_id, lane) values ($1, $2, $3) returning id`, [
       ownerId,
       input.patternId,
+      input.lane,
     ]);
     const id = rows[0].id;
     for (const [slot, p] of input.players.entries()) {
@@ -93,6 +95,8 @@ export async function createGame(pool: Pool, ownerId: string, input: CreateGame)
 interface GameRow {
   id: string;
   pattern_id: string;
+  lane: number;
+  career_entry_id: string | null;
   status: 'in_progress' | 'complete' | 'abandoned';
   created_at: Date;
   completed_at: Date | null;
@@ -127,7 +131,7 @@ async function loadGame(db: Db, access: Access, gameId: string, lock = false) {
         : '';
   const params = 'owner' in access ? [gameId, access.owner] : 'participant' in access ? [gameId, access.participant] : [gameId];
   const { rows } = await db.query<GameRow & { owner_id: string }>(
-    `select id, owner_id, pattern_id, status, created_at, completed_at from games where id = $1 ${where} ${lock ? 'for update' : ''}`,
+    `select id, owner_id, pattern_id, lane, career_entry_id, status, created_at, completed_at from games where id = $1 ${where} ${lock ? 'for update' : ''}`,
     params,
   );
   // Someone else's game looks the same as no game.
@@ -138,10 +142,10 @@ async function loadGame(db: Db, access: Access, gameId: string, lock = false) {
       [gameId],
     )
   ).rows;
-  const rolls = (await db.query<{ record: ShotRecord }>(`select record from rolls where game_id = $1 order by seq`, [gameId])).rows.map(
-    (r) => r.record,
-  );
-  return { game: rows[0], players, rolls };
+  const saved = (
+    await db.query<{ record: ShotRecord; throw: unknown }>(`select record, throw from rolls where game_id = $1 order by seq`, [gameId])
+  ).rows;
+  return { game: rows[0], players, rolls: saved.map((r) => r.record), throws: saved.map((r) => r.throw) };
 }
 
 export async function getGame(db: Db, userId: string, gameId: string) {
@@ -151,6 +155,7 @@ export async function getGame(db: Db, userId: string, gameId: string) {
   return {
     id: game.id,
     patternId: game.pattern_id,
+    lane: game.lane,
     status: game.status,
     createdAt: game.created_at.toISOString(),
     completedAt: game.completed_at?.toISOString() ?? null,
@@ -172,45 +177,95 @@ type AddRoll = z.infer<typeof addRollSchema>;
  * out-of-turn balls are rejected. Retrying a ball that was already saved is
  * harmless.
  */
-export async function addRoll(pool: Pool, ownerId: string, gameId: string, input: AddRoll) {
-  return addRollWithAccess(pool, { owner: ownerId }, gameId, input);
+export async function addRoll(pool: Pool, ownerId: string, gameId: string, input: AddRoll, replayer?: Replayer) {
+  return addRollWithAccess(pool, { owner: ownerId }, gameId, input, replayer);
 }
 
 /** For the server's own use (live rooms), after it has checked the turn. */
-export async function addRollTrusted(pool: Pool, gameId: string, input: AddRoll) {
-  return addRollWithAccess(pool, { trusted: true }, gameId, input);
+export async function addRollTrusted(pool: Pool, gameId: string, input: AddRoll, replayer?: Replayer) {
+  return addRollWithAccess(pool, { trusted: true }, gameId, input, replayer);
 }
 
-async function addRollWithAccess(pool: Pool, access: Access, gameId: string, input: AddRoll) {
+/** JSON with sorted keys, so objects compare equal whatever order jsonb stored them in. */
+function canonical(v: unknown): string {
+  return JSON.stringify(v, (_k, val) =>
+    val && typeof val === 'object' && !Array.isArray(val)
+      ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => a.localeCompare(b)))
+      : val,
+  );
+}
+
+/**
+ * Saves a ball. The server rebuilds the match from the saved balls and runs
+ * the new one through the same rules as the game.
+ *
+ * With the throw (every current client sends it) the server also replays the
+ * ball's physics itself and keeps its own result: the device's result is
+ * only a prediction. They agree (the simulation is deterministic); if they
+ * ever don't, the reply carries the server's record and the device corrects
+ * itself. Throws the bowler's style couldn't produce are refused.
+ *
+ * Retrying a ball that was already saved is harmless.
+ */
+async function addRollWithAccess(pool: Pool, access: Access, gameId: string, input: AddRoll, replayer?: Replayer) {
   return transaction(pool, async (c) => {
-    const { game, players, rolls } = await loadGame(c, access, gameId, true);
+    const { game, players, rolls, throws } = await loadGame(c, access, gameId, true);
     const ownerId = game.owner_id;
     if (input.seq < rolls.length) {
-      // jsonb reorders object keys, so compare both in one canonical form.
-      if (JSON.stringify(normaliseRecord(rolls[input.seq])) === JSON.stringify(normaliseRecord(input.record)))
-        return { duplicate: true, complete: game.status === 'complete' };
+      const same =
+        canonical(normaliseRecord(rolls[input.seq])) === canonical(normaliseRecord(input.record)) ||
+        (input.throw !== undefined && throws[input.seq] !== null && canonical(throws[input.seq]) === canonical(input.throw));
+      if (same)
+        return { duplicate: true, complete: game.status === 'complete', verified: false, corrected: false, record: rolls[input.seq] };
       throw new HttpError(409, `Ball ${input.seq} was already saved with a different result`);
     }
     if (input.seq > rolls.length) throw new HttpError(409, `Expected ball ${rolls.length}, got ${input.seq}`);
     if (game.status !== 'in_progress') throw new HttpError(409, `Game is ${game.status}`);
 
-    const match = Match.restore(players.map(toSetup), game.pattern_id, rolls);
+    const setups = players.map(toSetup);
+    const match = Match.restore(setups, game.pattern_id, rolls);
     const next = match.nextBall()!;
-    const record = normaliseRecord(input.record);
+    const deviceRecord = normaliseRecord(input.record);
+    let record = deviceRecord;
+    let verified = false;
+    if (input.throw && replayer) {
+      const why = implausibleThrow(input.throw, setups[next.playerIndex]);
+      if (why) throw new HttpError(422, `Throw refused: ${why}`);
+      // A career bowler throws only balls they own, as drilled and surfaced.
+      if (game.career_entry_id) {
+        const eq = input.throw.equipment ?? {};
+        const owns = (await arsenal(c, ownerId)).some(
+          (b) => b.ballId === input.throw!.ballId && canonical(b.layout) === canonical(eq.layout) && b.grit === eq.grit,
+        );
+        if (!owns) throw new HttpError(422, 'Throw refused: that ball (with that layout and surface) is not in your arsenal');
+      }
+      record = normaliseRecord(
+        await replayer.replay({ setups, patternId: game.pattern_id, records: rolls, lane: game.lane, throw: input.throw }),
+      );
+      verified = true;
+    }
+    const corrected = verified && canonical(record) !== canonical(deviceRecord);
     try {
       match.recordShotRecord(record);
     } catch (err) {
       throw new HttpError(422, (err as Error).message);
     }
-    await c.query(`insert into rolls (game_id, seq, slot, frame, record, throw, analysis) values ($1, $2, $3, $4, $5, $6, $7)`, [
-      gameId,
-      input.seq,
-      next.playerIndex,
-      next.frameIndex,
-      JSON.stringify(record),
-      input.throw ? JSON.stringify(input.throw) : null,
-      input.analysis ? JSON.stringify(input.analysis) : null,
-    ]);
+    await c.query(
+      `insert into rolls (game_id, seq, slot, frame, record, throw, analysis, verified, device_record) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        gameId,
+        input.seq,
+        next.playerIndex,
+        next.frameIndex,
+        JSON.stringify(record),
+        input.throw ? JSON.stringify(input.throw) : null,
+        input.analysis ? JSON.stringify(input.analysis) : null,
+        verified,
+        corrected ? JSON.stringify(deviceRecord) : null,
+      ],
+    );
+    if (corrected)
+      console.warn(`Ball ${input.seq} of game ${gameId}: the device's result differed from the server's replay; kept the server's.`);
     const complete = match.isOver;
     if (complete) {
       await c.query(`update games set status = 'complete', completed_at = now(), updated_at = now() where id = $1`, [gameId]);
@@ -230,7 +285,15 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
     } else {
       await c.query(`update games set updated_at = now() where id = $1`, [gameId]);
     }
-    return { duplicate: false, complete, totals: match.players.map((p) => frameTotals(p.game)) };
+    return {
+      duplicate: false,
+      complete,
+      verified,
+      corrected,
+      /** The ball as saved: the server's replay when it ran. */
+      record,
+      totals: match.players.map((p) => frameTotals(p.game)),
+    };
   });
 }
 

@@ -21,3 +21,4 @@ export * from './ratingsMeasure';
 export * from './ballRatings';
 export * from './calibrate';
 export * from './league';
+export * from './replay';

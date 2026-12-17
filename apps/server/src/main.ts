@@ -3,12 +3,12 @@ import { buildApp } from './app';
 import { cloudflareAuthenticator, devAuthenticator } from './auth';
 import { loadConfig } from './config';
 import { createPool, migrate } from './db';
+import { workerReplayer } from './replayer';
 import { CloudflareSync, cloudflareListClient, cloudflarePolicyClient } from './cloudflare';
 
 async function main() {
   const config = loadConfig();
-  // The core package loads the physics engine; the server only needs the
-  // rules today, but initialising keeps later replay verification simple.
+  // The physics engine: the server replays every throw (replayer.ts).
   await initPhysics();
   const pool = createPool(config.DATABASE_URL);
 
@@ -55,7 +55,14 @@ async function main() {
     setInterval(() => void cloudflare.sync(), 10 * 60_000).unref();
   }
 
+  // Replays run on worker threads. Under tsx (development, browser tests) the
+  // worker is the .ts file and inherits tsx's loader; in the container it is
+  // the bundled dist/replay-worker.mjs.
+  const fromSource = import.meta.url.endsWith('.ts');
+  const replayer = workerReplayer({ workerUrl: new URL(fromSource ? './replayWorker.ts' : './replay-worker.mjs', import.meta.url) });
+
   const app = buildApp({
+    replayer,
     cloudflare,
     pool,
     authenticate,
@@ -65,6 +72,7 @@ async function main() {
   });
   const shutdown = async () => {
     await app.close();
+    await replayer.close();
     await pool.end();
     process.exit(0);
   };

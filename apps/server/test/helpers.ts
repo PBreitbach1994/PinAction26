@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import type { Replayer } from '../src/replayer';
 import { buildApp } from '../src/app';
 import type { Authenticator } from '../src/auth';
 import { migrate } from '../src/db';
@@ -38,7 +39,11 @@ export const testAuth: Authenticator = async (req) => {
 
 export const CONFIG_ADMIN = 'boss@example.com';
 
-export async function createTestApp(signInConfigured = true, playerList = false, extra: { liveForfeitAfterMs?: number } = {}) {
+export async function createTestApp(
+  signInConfigured = true,
+  playerList = false,
+  extra: { liveForfeitAfterMs?: number; replayer?: Replayer } = {},
+) {
   const db = await createTestDb();
   const app = buildApp({
     pool: db.pool,

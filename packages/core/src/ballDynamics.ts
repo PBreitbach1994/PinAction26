@@ -2,6 +2,7 @@ import { type BallSpec, type Layout, DEFAULT_LAYOUT } from './balls';
 import type { Quat } from './sim';
 import type { Vec3 } from './throw';
 import { IN } from './units';
+import { dacos, dcos, dsin } from './dmath';
 
 /**
  * Rigid-body dynamics for a bowling ball on the lane, integrated by hand
@@ -111,8 +112,8 @@ export function coreOrientation(
   const fwd = scale(cross(up, a), hand === 'right' ? 1 : -1);
   const theta = layout.pinToPapIn / radiusIn; // arc length / radius
   const phi = (layout.drillAngleDeg * Math.PI) / 180;
-  const sinT = Math.sin(theta);
-  const pin = norm(add(scale(a, Math.cos(theta)), add(scale(up, sinT * Math.cos(phi)), scale(fwd, sinT * Math.sin(phi)))));
+  const sinT = dsin(theta);
+  const pin = norm(add(scale(a, dcos(theta)), add(scale(up, sinT * dcos(phi)), scale(fwd, sinT * dsin(phi)))));
   // Intermediate (mass bias) axis: perpendicular to the pin, towards the spin
   // axis. If the pin sits on the axis (no offset), use "up" instead.
   const towardsAxis = add(a, scale(pin, -dot(a, pin)));
@@ -129,9 +130,9 @@ export function fibonacciSphere(n: number): Float64Array {
     const y = 1 - (2 * (i + 0.5)) / n;
     const r = Math.sqrt(1 - y * y);
     const t = golden * i;
-    pts[i * 3] = Math.cos(t) * r;
+    pts[i * 3] = dcos(t) * r;
     pts[i * 3 + 1] = y;
-    pts[i * 3 + 2] = Math.sin(t) * r;
+    pts[i * 3 + 2] = dsin(t) * r;
   }
   return pts;
 }
@@ -300,6 +301,6 @@ export class BallBody {
     if (wl < 1e-9) return 0;
     // The axis is a line: compare both ends and take the nearer.
     const c = Math.min(1, Math.abs(dot(this.axis0, w) / wl));
-    return Math.acos(c) * (this.r / 0.0254);
+    return dacos(c) * (this.r / 0.0254);
   }
 }

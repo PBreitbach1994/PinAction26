@@ -1,0 +1,135 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import type { PlayerSetup, ShotRecord, ThrowParams } from '@pinaction/core';
+import { inlineReplayer } from '../src/replayer';
+import { createTestApp } from './helpers';
+
+let t: Awaited<ReturnType<typeof createTestApp>>;
+let app: FastifyInstance;
+beforeAll(async () => {
+  t = await createTestApp();
+  app = t.app;
+});
+afterAll(async () => t.close());
+
+const ME = 'thrower@example.com';
+const api = (method: 'GET' | 'POST', url: string, body?: unknown) =>
+  app.inject({ method, url, payload: body as object, headers: { 'x-test-user': ME } });
+const player: PlayerSetup & { isMe: boolean } = {
+  name: 'Me',
+  styleId: 'tweener',
+  hand: 'right',
+  ballId: 'hybrid-benchmark',
+  bumpers: false,
+  isMe: true,
+};
+const THROW: ThrowParams = {
+  hand: 'right',
+  ballId: 'hybrid-benchmark',
+  laydownBoard: 14,
+  targetBoard: 9,
+  speedMph: 17.5,
+  revRpm: 360,
+  axisRotationDeg: 45,
+  axisTiltDeg: 14,
+  launchErrorDeg: 0,
+};
+const STRIKE: ShotRecord = { standing: [], placements: [], gutter: false, track: [] };
+const newGame = async (lane: number) =>
+  (await api('POST', '/api/games', { patternId: 'house-40', lane, players: [player] })).json().id as string;
+const truth = (lane: number, records: ShotRecord[], thrown: ThrowParams) =>
+  inlineReplayer().replay({ setups: [player], patternId: 'house-40', records, lane, throw: thrown });
+
+describe('the server replays every throw', () => {
+  it('keeps the lane, agrees with an honest device, and says so', async () => {
+    const id = await newGame(15);
+    expect((await api('GET', `/api/games/${id}`)).json().game.lane).toBe(15);
+    const real = await truth(15, [], THROW);
+    const res = (await api('POST', `/api/games/${id}/rolls`, { seq: 0, record: real, throw: THROW })).json();
+    expect(res).toMatchObject({ duplicate: false, verified: true, corrected: false, record: real });
+  });
+
+  it("keeps its own result when the device's differs, and a retry of the same throw is a harmless duplicate", async () => {
+    const id = await newGame(3);
+    const wide = { ...THROW, targetBoard: 3 };
+    const real = await truth(3, [], wide);
+    expect(real.standing.length).toBeGreaterThan(0);
+    const res = (await api('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE, throw: wide })).json();
+    expect(res).toMatchObject({ verified: true, corrected: true, record: real });
+    // The device retries (it never saw the answer): same throw, same claim.
+    const again = (await api('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE, throw: wide })).json();
+    expect(again).toMatchObject({ duplicate: true, record: real });
+    const saved = (await api('GET', `/api/games/${id}`)).json().game;
+    expect(saved.rolls[0]).toEqual(real);
+    // The next ball is replayed from the server's pins, not the device's strike.
+    const second = await truth(3, [real], THROW);
+    const res2 = (await api('POST', `/api/games/${id}/rolls`, { seq: 1, record: second, throw: THROW })).json();
+    expect(res2).toMatchObject({ verified: true, corrected: false });
+    const { rows } = await t.pool.query(`select verified, device_record from rolls where game_id = $1 order by seq`, [id]);
+    expect(rows.map((r) => r.verified)).toEqual([true, true]);
+    expect(rows[0].device_record).toEqual(STRIKE);
+    expect(rows[1].device_record).toBeNull();
+  });
+
+  it('refuses throws the bowler could not make', async () => {
+    const id = await newGame(0);
+    for (const [bad, why] of [
+      [{ ...THROW, revRpm: 900 }, /900 rpm/],
+      [{ ...THROW, hand: 'left' }, /wrong hand/],
+      [{ ...THROW, axisTiltDeg: 30 }, /tilt/],
+    ] as const) {
+      const res = await api('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE, throw: bad });
+      expect(res.statusCode).toBe(422);
+      expect(res.json().error).toMatch(why);
+    }
+  });
+
+  it('a result without the throw (older app versions) is checked by the rules only, and marked unverified', async () => {
+    const id = await newGame(0);
+    const res = (await api('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE })).json();
+    expect(res).toMatchObject({ verified: false, corrected: false, record: STRIKE });
+  });
+});
+
+describe('career games', () => {
+  const CAREER = 'pro@example.com';
+  const as = (method: 'GET' | 'POST', url: string, body?: unknown) =>
+    app.inject({ method, url, payload: body as object, headers: { 'x-test-user': CAREER } });
+
+  it('are on their own lane, and only balls from the arsenal (as drilled and surfaced) can be thrown', async () => {
+    await as('POST', '/api/career', { styleId: 'tweener', hand: 'right' });
+    await as('POST', '/api/career/entry', { eventId: 'league-night' });
+    const id = (await as('POST', '/api/career/entry/game')).json().id;
+    const game = (await as('GET', `/api/games/${id}`)).json().game;
+    expect(game.lane).toBeGreaterThanOrEqual(1);
+    expect(game.lane).toBeLessThanOrEqual(24);
+
+    const owned = (await as('GET', '/api/career')).json().career.arsenal as { ballId: string; layout: unknown; grit: number }[];
+    const mine = owned.find((b) => b.ballId === 'hybrid-benchmark')!;
+    const base = { ...THROW, revRpm: 350, speedMph: 17 };
+    // A ball the bowler doesn't own.
+    let res = await as('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE, throw: { ...base, ballId: 'storm-ion-max' } });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error).toMatch(/not in your arsenal/);
+    // Their ball, but claiming a different surface.
+    res = await as('POST', `/api/games/${id}/rolls`, {
+      seq: 0,
+      record: STRIKE,
+      throw: { ...base, equipment: { layout: mine.layout, grit: 500 } },
+    });
+    expect(res.statusCode).toBe(422);
+    // Exactly as owned: accepted and replayed on the game's lane.
+    const ok = { ...base, equipment: { layout: mine.layout, grit: mine.grit } } as ThrowParams;
+    res = await as('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE, throw: ok });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().record).toEqual(
+      await inlineReplayer().replay({
+        setups: [{ ...player, name: game.players[0].name }],
+        patternId: game.patternId,
+        records: [],
+        lane: game.lane,
+        throw: ok,
+      }),
+    );
+  });
+});

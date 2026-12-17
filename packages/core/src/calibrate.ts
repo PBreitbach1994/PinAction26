@@ -86,7 +86,7 @@ export function simulateMeasured(R: Rapier, s: MeasuredShot): ShotAnalysis {
     launchErrorDeg: 0,
     equipment: s.layout || s.grit ? { layout: s.layout, grit: s.grit } : undefined,
   });
-  sim.world.free();
+  sim.dispose();
   return a;
 }
 

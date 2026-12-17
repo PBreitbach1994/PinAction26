@@ -48,6 +48,8 @@ export const createGameSchema = z
   .object({
     patternId,
     players: z.array(playerSchema).min(1).max(4),
+    /** Lane 1-24 (each has its own tilt, crown and surface); 0 = flat. */
+    lane: z.number().int().min(0).max(24).default(0),
   })
   .strict()
   .refine((g) => g.players.filter((p) => p.isMe).length <= 1, 'only one bowler can be you');

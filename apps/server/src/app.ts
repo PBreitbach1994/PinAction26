@@ -4,6 +4,7 @@ import * as duels from './duels';
 import * as leagues from './leagues';
 import * as tournaments from './tournaments';
 import { LiveRooms } from './live';
+import { inlineReplayer, type Replayer } from './replayer';
 import { onlineTodo } from './todo';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
@@ -50,10 +51,13 @@ export interface AppOptions {
   cloudflare?: CloudflareSync;
   /** How long a live game waits for a disconnected bowler before counting their balls as misses. */
   liveForfeitAfterMs?: number;
+  /** Replays throws to check them (default: on the request's own thread). */
+  replayer?: Replayer;
   logger?: boolean;
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
+  const replayer = opts.replayer ?? inlineReplayer();
   const app = Fastify({
     logger: opts.logger ? { level: 'info', redact: ['req.headers.cookie', 'req.headers["cf-access-jwt-assertion"]'] } : false,
     bodyLimit: 64 * 1024,
@@ -188,7 +192,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post('/api/games/:id/rolls', async (req) => {
     const user = await requireUser(req);
     const { id } = gameIdSchema.parse(req.params);
-    return addRoll(opts.pool, user.id, id, addRollSchema.parse(req.body));
+    return addRoll(opts.pool, user.id, id, addRollSchema.parse(req.body), replayer);
   });
 
   app.post('/api/games/:id/abandon', async (req, reply) => {
@@ -402,7 +406,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   // --- Live rooms (WebSocket) ---
-  const live = new LiveRooms(opts.pool, { forfeitAfterMs: opts.liveForfeitAfterMs });
+  const live = new LiveRooms(opts.pool, { forfeitAfterMs: opts.liveForfeitAfterMs, replayer });
   app.addHook('onClose', async () => live.close());
   void app.register(websocket, { options: { maxPayload: 64 * 1024 } });
   void app.register(async (scoped) => {

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Plugin } from 'vite';
 
 /**
- * The physics engine package (@dimforge/rapier3d-compat) ships its
+ * The physics engine package (@dimforge/rapier3d-deterministic-compat) ships its
  * WebAssembly inlined as a base64 string: about 4 MB of JavaScript that the
  * browser must download, parse and decode before it can compile anything.
  *
@@ -23,7 +23,7 @@ export function rapierWasm(): Plugin {
     name: 'pinaction:rapier-wasm',
     apply: 'build',
     transform(code, id) {
-      if (!/rapier3d-compat[\\/]dist[\\/]rapier\.mjs$/.test(id)) return null;
+      if (!/rapier3d(?:-deterministic)?-compat[\\/]dist[\\/]rapier\.mjs$/.test(id)) return null;
       const m = INLINE.exec(code);
       if (!m) this.error('rapier-wasm: inlined WebAssembly not found in rapier.mjs (package changed?)');
       const bytes = Buffer.from(m[2], 'base64');

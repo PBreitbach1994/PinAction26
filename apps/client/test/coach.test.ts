@@ -42,7 +42,7 @@ describe('coach', () => {
     direct.setTopography(topo);
     direct.setLaneSurface(surface);
     const expected = findPocketLine(direct, t);
-    direct.world.free();
+    direct.dispose();
     expect(reply.line?.targetBoard).toBe(expected?.targetBoard);
     expect(reply.line?.analysis.entryAngleDeg).toBe(expected?.analysis.entryAngleDeg);
   });

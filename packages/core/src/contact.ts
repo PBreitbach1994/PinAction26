@@ -1,4 +1,5 @@
 import type { Coverstock } from './balls';
+import { dexp, dpow } from './dmath';
 
 /**
  * What happens at the contact patch: how lane oil, oil already on the ball,
@@ -86,7 +87,7 @@ export const CONTACT = {
  */
 export function roughness(grit: number): number {
   const g = Math.min(6000, Math.max(300, grit));
-  return (2000 / g) ** 0.6;
+  return dpow(2000 / g, 0.6);
 }
 
 /**
@@ -97,7 +98,7 @@ export function roughness(grit: number): number {
 export function lubrication(film: number, grit: number): number {
   if (film <= 0) return 0;
   const lambda = film / (CONTACT.filmScale * roughness(grit));
-  return 1 - Math.exp(-lambda);
+  return 1 - dexp(-lambda);
 }
 
 /** Friction coefficient at the contact patch. */

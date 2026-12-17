@@ -3,6 +3,7 @@ import {
   addXp,
   applyEventOutcome,
   canEnter,
+  hashSeed,
   careerBowler,
   DEFAULT_LAYOUT,
   eventOutcome,
@@ -54,6 +55,11 @@ async function requireState(db: Db, userId: string, lock = false): Promise<Caree
 
 async function saveState(db: Db, userId: string, state: CareerState) {
   await db.query(`update careers set state = $2, updated_at = now() where user_id = $1`, [userId, JSON.stringify(state)]);
+}
+
+/** The lane a career game is bowled on (1-24), fixed by its id. */
+export function careerLane(gameId: string): number {
+  return 1 + (hashSeed(gameId) % 24);
 }
 
 export async function arsenal(db: Db, userId: string): Promise<OwnedBall[]> {
@@ -263,6 +269,8 @@ export async function startEventGame(pool: Pool, userId: string, playerName: str
       `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers) values ($1, 0, $2, $3, $4, $5, $6, false)`,
       [g[0].id, userId, playerName.slice(0, 16), s.styleId, s.hand, owned[0]?.ballId ?? 'house-plastic'],
     );
+    // Each event game is on its own lane of the centre.
+    await c.query(`update games set lane = $2 where id = $1`, [g[0].id, careerLane(g[0].id)]);
     return g[0].id;
   });
 }

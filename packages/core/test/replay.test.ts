@@ -1,0 +1,145 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  BOWLER_STYLES,
+  careerBowler,
+  implausibleThrow,
+  initPhysics,
+  LaneSim,
+  laneSurfaceForLane,
+  Match,
+  powerToSpeed,
+  releaseQuality,
+  replayNextBall,
+  topographyForLane,
+  toShotRecord,
+  type PlayerSetup,
+  type Rapier,
+  type ShotRecord,
+  type ThrowParams,
+} from '../src';
+import { seededRandom } from '../src/random';
+import { TWEENER } from './helpers';
+
+let R: Rapier;
+beforeAll(async () => {
+  R = await initPhysics();
+});
+
+/** Plays a whole match the way the game does: one LaneSim reused for every ball. */
+function playLikeTheDevice(setups: PlayerSetup[], lane: number, seed: number) {
+  const match = new Match(setups, 'house-40');
+  const sim = new LaneSim(R, match.oil);
+  sim.setTopography(topographyForLane(lane));
+  sim.setLaneSurface(laneSurfaceForLane(lane));
+  const rand = seededRandom(seed);
+  const balls: { throw: ThrowParams; record: ShotRecord }[] = [];
+  while (!match.isOver) {
+    const p = match.currentPlayer.setup;
+    sim.setOil(match.oil);
+    sim.setBumpers(p.bumpers);
+    sim.setPins(match.placementsForNextBall());
+    const t: ThrowParams = {
+      ...TWEENER,
+      hand: p.hand,
+      ballId: p.ballId,
+      targetBoard: 7 + rand() * 6,
+      speedMph: 16 + rand() * 3,
+      launchErrorDeg: (rand() - 0.5) * 1.5,
+    };
+    sim.throwBall(t);
+    while (!sim.isSettled()) sim.step();
+    const outcome = match.recordShot(sim.result());
+    expect(outcome).toBeTruthy();
+    balls.push({ throw: t, record: toShotRecord(sim.result()) });
+  }
+  sim.dispose();
+  return { match, balls };
+}
+
+describe('server replay', () => {
+  it('a ball gives the same pins whatever was simulated before it', () => {
+    const fresh = new LaneSim(
+      R,
+      new Match([{ name: 'A', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false }], 'house-40').oil,
+    );
+    fresh.setPins(LaneSim.fullRack());
+    const a = toShotRecord(fresh.simulateShot(TWEENER));
+
+    const busy = new LaneSim(
+      R,
+      new Match([{ name: 'A', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false }], 'house-40').oil,
+    );
+    for (const target of [5, 9, 12]) {
+      busy.setPins(LaneSim.fullRack());
+      busy.simulateShot({ ...TWEENER, targetBoard: target });
+    }
+    busy.setPins(LaneSim.fullRack());
+    const b = toShotRecord(busy.simulateShot(TWEENER));
+    expect(b).toEqual(a);
+    fresh.dispose();
+    busy.dispose();
+  });
+
+  it('replaying every ball of a game from the saved records gives exactly what the device got', { timeout: 120_000 }, () => {
+    const setups: PlayerSetup[] = [
+      { name: 'Righty', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false },
+      { name: 'Lefty', styleId: 'stroker', hand: 'left', ballId: 'storm-ion-max', bumpers: true },
+    ];
+    // Lane 15: wood, with its own tilt and crown.
+    const { balls } = playLikeTheDevice(setups, 15, 7);
+    const records: ShotRecord[] = [];
+    let marks = 0;
+    for (const b of balls) {
+      const match = Match.restore(setups, 'house-40', records);
+      const replayed = replayNextBall(R, match, 15, JSON.parse(JSON.stringify(b.throw)));
+      expect(replayed).toEqual(b.record);
+      if (b.record.standing.length < 10) marks++;
+      records.push(b.record);
+    }
+    // Sanity: a real game was bowled (pins fell, both players finished).
+    expect(balls.length).toBeGreaterThanOrEqual(24);
+    expect(marks).toBeGreaterThan(10);
+  });
+});
+
+describe('plausible throws', () => {
+  const player = (styleId: string) => ({ hand: 'right', styleId });
+
+  it('accepts every throw the game itself can make, for every style and attribute extreme', () => {
+    for (const style of BOWLER_STYLES) {
+      for (const level of [20, 50, 99]) {
+        const b = careerBowler({ styleId: style.id, attributes: { accuracy: level, power: level, revs: level, control: level } });
+        for (const power of [0, 0.5, 1]) {
+          for (const timing of [-1, -0.1, 0, 0.05, 1]) {
+            const rel = releaseQuality(timing, b.accuracy);
+            const t: ThrowParams = {
+              hand: 'right',
+              ballId: 'hybrid-benchmark',
+              laydownBoard: 20,
+              targetBoard: 10,
+              speedMph: powerToSpeed(power, b.speedRange),
+              revRpm: b.revRate * rel.revFactor,
+              axisRotationDeg: 45,
+              axisTiltDeg: b.axisTilt,
+              launchErrorDeg: rel.launchErrorDeg,
+            };
+            expect(implausibleThrow(t, player(style.id)), `${style.id} ${level} ${power} ${timing}`).toBeNull();
+          }
+        }
+      }
+    }
+  });
+
+  it('rejects what the game cannot make', () => {
+    const ok: ThrowParams = { ...TWEENER };
+    expect(implausibleThrow(ok, player('tweener'))).toBeNull();
+    expect(implausibleThrow({ ...ok, speedMph: 30 }, player('tweener'))).toMatch(/speed/);
+    expect(implausibleThrow({ ...ok, revRpm: 900 }, player('tweener'))).toMatch(/rpm/);
+    expect(implausibleThrow({ ...ok, axisTiltDeg: 0 }, player('tweener'))).toMatch(/tilt/);
+    expect(implausibleThrow({ ...ok, launchErrorDeg: -5 }, player('tweener'))).toMatch(/release/);
+    expect(implausibleThrow({ ...ok, hand: 'left' }, player('tweener'))).toMatch(/hand/);
+    expect(implausibleThrow({ ...ok, ballId: 'made-up' }, player('tweener'))).toMatch(/ball/);
+    expect(implausibleThrow({ ...ok, speedMph: NaN }, player('tweener'))).toMatch(/invalid/);
+    expect(implausibleThrow({ ...ok, laydownBoard: 60 }, player('tweener'))).toMatch(/off the lane/);
+  });
+});
