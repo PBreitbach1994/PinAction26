@@ -9,10 +9,21 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  TEST_DATABASE_URL: postgres://pinaction:test@localhost:5432/postgres
+
 jobs:
   check:
     name: Typecheck, lint, unit tests, build
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pinaction
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U pinaction" --health-interval 2s --health-timeout 3s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,7 +37,7 @@ jobs:
         run: npm run lint
       - name: Formatting
         run: npm run format:check
-      - name: Unit tests
+      - name: Unit and server tests
         run: npm test
       - name: Build
         run: npm run build
@@ -35,6 +46,14 @@ jobs:
     name: Browser tests
     runs-on: ubuntu-24.04
     needs: check
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pinaction
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U pinaction" --health-interval 2s --health-timeout 3s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,16 +68,19 @@ jobs:
         run: npm run e2e
 
   docker:
-    name: Docker image
+    name: Docker stack
     runs-on: ubuntu-24.04
     needs: check
     steps:
       - uses: actions/checkout@v4
-      - name: Build image
-        run: docker build -t pinaction26:ci .
-      - name: Start container and check it serves the game
+      - name: Build and start the full stack with deploy/update.sh
+        run: bash deploy/update.sh
+      - name: Check it serves the game and the API
         run: |
-          docker run -d --name pa26 -p 8080:8080 pinaction26:ci
-          for i in $(seq 1 20); do curl -sf http://localhost:8080/healthz && break; sleep 1; done
           curl -sf http://localhost:8080/ | grep -q '<title>PinAction26</title>'
           curl -sI http://localhost:8080/ | grep -qi 'content-security-policy'
+          curl -sf http://localhost:8080/api/health | grep -q '"ok":true'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/me)" = 401
+      - name: Logs
+        if: failure()
+        run: docker compose logs --tail 100

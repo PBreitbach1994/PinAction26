@@ -1,14 +1,69 @@
-# PinAction26. Run with: docker compose up -d --build
-# Add the Cloudflare Tunnel with: docker compose --profile tunnel up -d
-# (needs TUNNEL_TOKEN in a .env file next to this one).
-# Phase 2 adds the game server and a PostgreSQL database here.
+# PinAction26.
+#   docker compose up -d --build                    game, server, database, backups
+#   docker compose --profile tunnel up -d --build   ...plus the Cloudflare Tunnel
+# Settings live in a .env file next to this one; deploy/update.sh creates it
+# (including a random database password) and keeps it up to date.
 services:
   web:
-    build: .
+    build: { context: ., target: web }
     image: pinaction26-web
     restart: unless-stopped
     ports:
       - '${PORT:-8080}:8080'
+    depends_on:
+      - server
+
+  server:
+    build: { context: ., target: server }
+    image: pinaction26-server
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://pinaction:${POSTGRES_PASSWORD:?run deploy/update.sh to create .env}@db:5432/pinaction
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      PLAYER_LIST: ${PLAYER_LIST:-on}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pinaction
+      POSTGRES_DB: pinaction
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/update.sh to create .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U pinaction -d pinaction']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # A compressed dump of the database every night, in ./backups. Each dump is
+  # written under a temporary name and renamed only once complete, and dumps
+  # older than 14 days are pruned.
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run deploy/update.sh to create .env}
+    volumes:
+      - ./backups:/backups
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        while true; do
+          f=/backups/pinaction-$$(date +%Y%m%d-%H%M).sql.gz
+          pg_dump -h db -U pinaction pinaction | gzip > "$$f.partial" && mv "$$f.partial" "$$f" && echo "backup: $$f" || echo "backup failed"
+          find /backups -name 'pinaction-*' -mtime +14 -delete
+          sleep 86400
+        done
+    depends_on:
+      db:
+        condition: service_healthy
 
   tunnel:
     image: cloudflare/cloudflared:latest
@@ -19,3 +74,6 @@ services:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     depends_on:
       - web
+
+volumes:
+  db-data:

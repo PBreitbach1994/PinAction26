@@ -1,9 +1,11 @@
 # Architecture
 
 ```
-apps/client  ──uses──▶  packages/core
-(three.js, Preact,       (physics, rules, no DOM / no WebGL)
- Web Audio)
+apps/client  ──uses──▶  packages/core  ◀──uses──  apps/server
+(three.js, Preact,       (physics, rules,          (Fastify, PostgreSQL,
+ Web Audio)               no DOM / no WebGL)        Cloudflare Access)
+      │                                                  ▲
+      └──────────────── /api over HTTPS ─────────────────┘
 ```
 
 ## Principles
@@ -47,6 +49,29 @@ apps/client  ──uses──▶  packages/core
 | `audio.ts`             | Synthesised sound effects                                                     |
 | `settings.ts`          | Settings saved in the browser (`localStorage`)                                |
 
+## Server (`apps/server/src`)
+
+| Module          | Responsibility                                                       |
+| --------------- | -------------------------------------------------------------------- |
+| `main.ts`       | Config, database migration (retries while PostgreSQL starts), listen |
+| `config.ts`     | Environment variables, validated; refuses dev sign-in in production  |
+| `auth.ts`       | Verifies Cloudflare Access JWTs (signature, issuer, audience)        |
+| `members.ts`    | Player list and admins                                               |
+| `repo.ts`       | Users, games, balls, stats (SQL)                                     |
+| `app.ts`        | HTTP routes                                                          |
+| `migrations.ts` | Schema, applied in order and recorded                                |
+
+**Saving games.** Every ball is a `ShotRecord` (pins left, where they
+stand, gutter, a compact ball track). The client keeps the game in progress
+in `localStorage` and queues each ball for upload (`net/saveQueue.ts`), so a
+reload, a closed tab or a dropped connection loses nothing. The server
+rebuilds the match from the saved balls with `Match.restore` and runs each
+new ball through the same rules, so it rejects impossible or out-of-turn
+balls and computes every score itself. Retries are idempotent (`seq`).
+
+**Who can play.** Cloudflare Access proves the email; the server checks it
+against the player list (`allowed_emails`) and `ADMIN_EMAILS`.
+
 ## Timing
 
 Physics runs at a fixed 240 steps per second. The frame loop accumulates
@@ -65,10 +90,7 @@ on every device.
 
 ## Later phases
 
-- **Accounts and saves (Phase 2):** a Node server and PostgreSQL. People sign
-  in through Cloudflare Access (email one-time code); the server trusts the
-  signed `Cf-Access-Jwt-Assertion` header after verifying it against the
-  team's Cloudflare certificates.
 - **Online play (Phase 6):** players send `ThrowParams`; the server replays
-  them with the same `LaneSim` and broadcasts results. Rapier's
-  cross-platform determinism makes server-side verification possible.
+  them with the same `LaneSim` and broadcasts results. Replays must use a
+  fresh `LaneSim` per game: pin outcomes depend on the engine's internal
+  ordering, which depends on what that simulation has done before.

@@ -31,6 +31,10 @@ REPO="${REPO:-https://github.com/PBreitbach1994/PinAction26.git}"
 BRANCH="${BRANCH:-main}"
 APP_DIR="/opt/pinaction26"
 TUNNEL_TOKEN="${TUNNEL_TOKEN:-}"
+# Sign-in (optional here; can be set later with configure-ct.sh).
+CF_ACCESS_TEAM_DOMAIN="${CF_ACCESS_TEAM_DOMAIN:-}"
+CF_ACCESS_AUD="${CF_ACCESS_AUD:-}"
+ADMIN_EMAILS="${ADMIN_EMAILS:-}"
 
 say() { printf '\n\033[1;35m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31mError: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -96,24 +100,25 @@ pct exec "$CTID" -- bash -c '
 say "Downloading PinAction26"
 pct exec "$CTID" -- git clone --branch "$BRANCH" "$REPO" "$APP_DIR"
 
-PROFILE_ARGS=""
-if [[ -n "$TUNNEL_TOKEN" ]]; then
-  say "Saving the Cloudflare Tunnel token (readable by root only)"
-  # Sent on stdin so the token never shows up in the host's process list.
-  printf 'TUNNEL_TOKEN=%s\n' "$TUNNEL_TOKEN" | pct exec "$CTID" -- bash -c "umask 077 && cat > $APP_DIR/.env"
-  PROFILE_ARGS="--profile tunnel"
-fi
-pct exec "$CTID" -- bash -c "printf 'PORT=%s\n' '$PORT' >> $APP_DIR/.env && chmod 600 $APP_DIR/.env"
-
 say "Building and starting the game (the first build takes a few minutes)"
-pct exec "$CTID" -- bash -c "cd $APP_DIR && docker compose $PROFILE_ARGS up -d --build"
+# Settings go to deploy/set-env.sh on stdin (keeps the tunnel token out of the
+# process list); it writes .env and runs deploy/update.sh, which also creates
+# the database password.
+{
+  printf 'PORT=%s\n' "$PORT"
+  [[ -n "$TUNNEL_TOKEN" ]] && printf 'TUNNEL_TOKEN=%s\n' "$TUNNEL_TOKEN"
+  [[ -n "$CF_ACCESS_TEAM_DOMAIN" ]] && printf 'CF_ACCESS_TEAM_DOMAIN=%s\n' "$CF_ACCESS_TEAM_DOMAIN"
+  [[ -n "$CF_ACCESS_AUD" ]] && printf 'CF_ACCESS_AUD=%s\n' "$CF_ACCESS_AUD"
+  [[ -n "$ADMIN_EMAILS" ]] && printf 'ADMIN_EMAILS=%s\n' "$ADMIN_EMAILS"
+  true
+} | pct exec "$CTID" -- bash -c "cd $APP_DIR && bash deploy/set-env.sh"
 
 say "Checking it is up"
 for _ in $(seq 1 30); do
-  if pct exec "$CTID" -- curl -sf "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1; then break; fi
+  if pct exec "$CTID" -- curl -sf "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then break; fi
   sleep 2
 done
-pct exec "$CTID" -- curl -sf "http://127.0.0.1:${PORT}/healthz" >/dev/null || die "the game did not answer on port $PORT; see: pct exec $CTID -- docker compose -f $APP_DIR/docker-compose.yml logs"
+pct exec "$CTID" -- curl -sf "http://127.0.0.1:${PORT}/api/health" >/dev/null || die "the game did not answer on port $PORT; see: pct exec $CTID -- docker compose -f $APP_DIR/docker-compose.yml logs"
 
 CT_IP="$(pct exec "$CTID" -- hostname -I | awk '{print $1}')"
 say "Done! PinAction26 is running in CT $CTID"
@@ -124,4 +129,5 @@ else
   echo "  Cloudflare Tunnel: not set up. Re-run later with:"
   echo "    TUNNEL_TOKEN=<token> bash add-tunnel.sh $CTID"
 fi
+echo "  Sign-in settings: bash configure-ct.sh $CTID CF_ACCESS_TEAM_DOMAIN=... CF_ACCESS_AUD=... ADMIN_EMAILS=..."
 echo "  Update later:     bash update-ct.sh $CTID"

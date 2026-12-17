@@ -1,7 +1,17 @@
 # Deployment
 
-PinAction26 is currently a static site served by nginx in one container.
-Phase 2 adds a game server and a database to the same `docker-compose.yml`.
+PinAction26 runs as four containers from `docker-compose.yml`:
+
+| Container | Job                                                         |
+| --------- | ----------------------------------------------------------- |
+| `web`     | nginx: serves the game, forwards `/api` to the server       |
+| `server`  | Game server (accounts, saved games, stats, player list)     |
+| `db`      | PostgreSQL. Data lives in the `db-data` Docker volume       |
+| `backup`  | Dumps the database every night to `backups/`, keeps 14 days |
+| `tunnel`  | Optional Cloudflare Tunnel (`--profile tunnel`)             |
+
+Settings are in `.env` (root-only), created by `deploy/update.sh` with a
+random database password.
 
 ## Requirements
 
@@ -64,14 +74,22 @@ curl -fsSLO https://raw.githubusercontent.com/PBreitbach1994/PinAction26/main/de
 bash update-ct.sh 126
 ```
 
+To change settings (sign-in, admins, port):
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/PBreitbach1994/PinAction26/main/deploy/proxmox/configure-ct.sh
+bash configure-ct.sh 126 ADMIN_EMAILS=you@example.com,friend@example.com
+```
+
 ## Option B: any machine with Docker
 
 ```bash
 git clone https://github.com/PBreitbach1994/PinAction26.git
 cd PinAction26
-docker compose up -d --build
-curl http://localhost:8080/healthz
+bash deploy/update.sh
 ```
+
+Change settings with `bash deploy/set-env.sh KEY=VALUE ...`.
 
 > **LXC note:** if you create the CT by hand, Docker inside an unprivileged
 > CT needs `nesting=1` and `keyctl=1` (Options → Features).
@@ -99,19 +117,46 @@ Then add a **public hostname**:
 The token is stored in `/opt/pinaction26/.env` inside the CT, readable only
 by root.
 
-## 3. Sign-in (Phase 2)
+## Sign-in and the player list
 
-To sign people in with their email like your other apps, add a Cloudflare
-Access application for the hostname with the **One-time PIN** login method.
-The game server will read the verified identity from Cloudflare's signed
-header, so there are no passwords to store.
+1. In Cloudflare Zero Trust → Access → Applications, add a **self-hosted**
+   application for the game's hostname, login method **One-time PIN**, with
+   a policy that allows **Everyone**. Access proves people own their email.
+2. Copy the application's **AUD tag** and your **team domain**
+   (`yourteam.cloudflareaccess.com`), then on the Proxmox host:
+
+   ```bash
+   bash configure-ct.sh 100 CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com CF_ACCESS_AUD=<aud tag> ADMIN_EMAILS=you@example.com
+   ```
+
+3. Sign in as an admin, open **Admin: player list** from the menu and add
+   the people who may play. Anyone else who signs in is told to ask an admin.
+
+The server checks the signature of Cloudflare's token on every request, so
+someone reaching the container directly (e.g. on the LAN at port 8080) can't
+pretend to be signed in. `ADMIN_EMAILS` admins can't be removed in-game,
+so you can't lock yourself out. `PLAYER_LIST=off` lets anyone who signs in
+play.
 
 ## Updating (Option B)
 
 ```bash
 git pull
-docker compose up -d --build
+bash deploy/update.sh
 ```
+
+## Backups and restore
+
+Nightly dumps are in `/opt/pinaction26/backups` inside the CT (and in your
+Proxmox backups of the CT). To restore one:
+
+```bash
+cd /opt/pinaction26
+gunzip -c backups/pinaction-YYYYMMDD-HHMM.sql.gz | docker compose exec -T db psql -U pinaction -d pinaction
+```
+
+(Restore into an empty database: stop the server first with
+`docker compose stop server`.)
 
 ## Smoke-testing a deployment
 

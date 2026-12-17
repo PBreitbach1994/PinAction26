@@ -69,6 +69,15 @@ and strike rate.
 | Rack at rest                                        | all ten stand indefinitely      | `pins.test.ts`    |
 | Tipped pin                                          | ≤ 6° rights itself, ≥ 9° falls  | `pins.test.ts`    |
 
+## Determinism
+
+A fresh `LaneSim` given the same throws produces bit-identical results.
+Pin collisions are chaotic, though, and Rapier's internal ordering depends
+on which bodies the world has created and removed before, so the _same_
+shot on a simulation with a different history can leave different pins.
+Anything that must reproduce results (tests, server replays) uses a fresh
+simulation per game.
+
 ## Known limitations
 
 - Track flare is approximated by a friction multiplier from the differential,
@@ -86,5 +95,8 @@ and strike rate.
   Pins now start awake and have a hexagonal base.
 - **Ball hopping before the head pin.** Separate lane and deck colliders left a
   seam the ball caught on. The lane and deck are now one surface.
+- **Ball sinking through the deck.** Pins pressing on the ball pushed it out
+  of the bottom of a thin lane collider (39 of 585 shots), and kickbacks
+  were too low. Floors are now 2 m slabs and kickbacks are full height.
 - **Backspin at release.** An early sign error gave the ball backspin. The
   release tests check the spin direction for both hands.

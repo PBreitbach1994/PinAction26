@@ -4,10 +4,12 @@ A 3D bowling game in the browser with real lane physics: oil patterns, ball
 specs (RG, differential, coverstock), rev rate, axis tilt and rotation, and
 pins that fly like real pins.
 
-**Phase 1 (this release):** single lane, 1-4 players taking turns on one
-device, timing-meter controls, classic ten-pin scoring, optional bumpers,
-five oil patterns with lane wear, sound effects (can be turned off) and
-celebrations. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+**Today:** single lane, 1-4 players taking turns on one device,
+timing-meter controls, classic ten-pin scoring, optional bumpers, five oil
+patterns with lane wear, sound effects and celebrations. Sign in with your
+email (Cloudflare Access) and every ball is saved: resume unfinished games
+on any device, see your history and career stats. Admins manage who may
+play. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 
 ## Play locally
 
@@ -18,7 +20,8 @@ npm install
 npm run dev
 ```
 
-Then open http://localhost:5173.
+Then open http://localhost:5173. To run the server too, see
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Project layout
 
@@ -59,6 +62,6 @@ curl -fsSLO https://raw.githubusercontent.com/PBreitbach1994/PinAction26/main/de
 bash create-ct.sh
 ```
 
-Anywhere else with Docker: `docker compose up -d --build` (port 8080). See
+Anywhere else with Docker: `bash deploy/update.sh` (port 8080). See
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for options and the Cloudflare
 Tunnel.
