@@ -5,6 +5,9 @@ import { api, type Duel } from '../net/api';
 import { live, liveError, liveRoom, liveStatus } from '../net/live';
 import { settings } from '../settings';
 import { navigate } from './nav';
+import { careerForOnline, loadCareerForOnline, onlineBowler } from '../net/onlineBowler';
+import { getBall, getStyle } from '@pinaction/core';
+import { updateSettings } from '../settings';
 import { Leagues, Tournaments, type BowlRequest } from './Leagues';
 
 type Tab = 'live' | 'duels' | 'leagues' | 'tournaments';
@@ -18,14 +21,15 @@ const TABS: [Tab, string][] = [
 /** Remembered so "Back to league" returns to the same tab. */
 let onlineTab: Tab = 'live';
 
-/** The bowler's own setup, from the first "me" player in settings. */
+/** What the server needs about you for an online game (see onlineBowler). */
 export function mySetup() {
-  const me = settings.value.players.find((p) => p.isMe) ?? settings.value.players[0];
-  return { styleId: me.styleId, hand: me.hand, ballId: me.ballId, release: me.release ?? null };
+  const b = onlineBowler();
+  return { styleId: b.styleId, hand: b.hand, ballId: b.ballId, release: b.release };
 }
 
 export function Online({ onBowlDuel, onBowl }: { onBowlDuel: (duel: Duel) => void; onBowl: (r: BowlRequest) => void }) {
   const [tab, setTab] = useState<Tab>(onlineTab);
+  useEffect(() => void loadCareerForOnline(), []);
   const choose = (t: Tab) => {
     onlineTab = t;
     setTab(t);
@@ -41,6 +45,7 @@ export function Online({ onBowlDuel, onBowl }: { onBowlDuel: (duel: Duel) => voi
   return (
     <div class="screen online">
       <h2>Online</h2>
+      <BowlerChoice />
       <div class="tabs" role="tablist">
         {TABS.map(([t, label]) => (
           <button role="tab" key={t} aria-selected={tab === t} class={tab === t ? 'on' : ''} onClick={() => choose(t)}>
@@ -254,6 +259,34 @@ function Duels({ onBowl }: { onBowl: (d: Duel) => void }) {
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+/** Bowl online as your career bowler (arsenal and numbers) or your Play bowler. */
+function BowlerChoice() {
+  const c = careerForOnline.value;
+  const hasCareer = !!c && c.arsenal.length > 0;
+  const choice = hasCareer ? settings.value.onlineBowler : 'play';
+  const b = onlineBowler();
+  return (
+    <section class="online-bowler">
+      <div class="toggle-group" role="group" aria-label="Bowl online as">
+        <button class={choice === 'career' ? 'on' : ''} disabled={!hasCareer} onClick={() => updateSettings({ onlineBowler: 'career' })}>
+          My career bowler
+        </button>
+        <button class={choice === 'play' ? 'on' : ''} onClick={() => updateSettings({ onlineBowler: 'play' })}>
+          My Play bowler
+        </button>
+      </div>
+      <p class="muted small">
+        {getStyle(b.styleId).name}, {b.hand}-handed
+        {b.release
+          ? ` · your numbers: ${b.release.revRpm} rpm, tilt ${b.release.axisTiltDeg}°, rotation ${b.release.axisRotationDeg}°`
+          : ''}{' '}
+        · bag: {b.bag.map((x) => getBall(x.ballId).name).join(', ')}
+        {!hasCareer && c !== undefined && ' (start a career to bowl online with your arsenal)'}
+      </p>
     </section>
   );
 }

@@ -134,3 +134,29 @@ test('the organiser settles a stalled match with a walkover; the menu shows game
   await expect(page.locator('.champion')).toContainText(rivalName);
   await expect(page.locator('.walkover')).toHaveCount(0);
 });
+
+test('online games use your career arsenal (spare ball included), or your Play bowler', async ({ page }) => {
+  test.slow(); // career, league and a game
+  await openGame(page);
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('button', { name: 'Start career' }).click();
+  await expect(page.locator('.money')).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: /Online/ }).click();
+  await expect(page.getByRole('button', { name: 'My career bowler' })).toHaveClass(/on/);
+  await expect(page.locator('.online-bowler')).toContainText('House Ball');
+  // The Play bowler's bag (one ball by default) instead, and back.
+  await page.getByRole('button', { name: 'My Play bowler' }).click();
+  await expect(page.locator('.online-bowler')).not.toContainText('House Ball');
+  await page.getByRole('button', { name: 'My career bowler' }).click();
+  await page.getByRole('tab', { name: 'Leagues' }).click();
+  await page.getByRole('button', { name: 'Start a league' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Arsenal League');
+  await page.getByLabel('Games a week').fill('1');
+  await page.getByRole('button', { name: 'Create league' }).click();
+  await page.getByRole('button', { name: 'Bowl game 1 of 1' }).click();
+  // Both career balls are in the bag: switch to the plastic spare ball.
+  await expect(page.locator('.ball-picker button')).toHaveCount(2);
+  await page.locator('.ball-picker button', { hasText: 'House Ball' }).click();
+  await expect(page.locator('.release')).toContainText('House Ball');
+});

@@ -5,6 +5,7 @@ import { api, type Career as CareerData, type Duel, type GameDetail } from '../n
 import { BallWall } from './BallWall';
 import { Career } from './Career';
 import { Challenges } from './Challenges';
+import { onlineBowler } from '../net/onlineBowler';
 import { mySetup, Online } from './Online';
 import { live, liveRoom } from '../net/live';
 import { loadLocalGame } from '../net/localGame';
@@ -114,9 +115,9 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       window.alert((e as Error).message);
       return;
     }
-    const me = settings.value.players.find((p) => p.isMe) ?? settings.value.players[0];
     ctl.setCenter(settings.value.centerId);
-    ctl.resumeFromServer(await api.game(id), { players: [{ isMe: true, bag: me.bag }] });
+    // The game's player (style, hand, release) comes from the server; the bag from who you bowl as online.
+    ctl.resumeFromServer(await api.game(id), { players: [{ isMe: true, bag: onlineBowler().bag }] });
     again.run = () => navigate('online');
     again.label = backLabel;
     navigate('game');

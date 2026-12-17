@@ -6,6 +6,7 @@ import { GameController, game } from './game/controller';
 import { App } from './ui/App';
 import { navigate, screen } from './ui/nav';
 import { settings, updateSettings } from './settings';
+import { onlineBowler, playBowler } from './net/onlineBowler';
 import { sound } from './audio';
 import { refreshAccount, startSync } from './net/account';
 import { live, liveRoom, type LiveShot } from './net/live';
@@ -73,9 +74,10 @@ async function boot() {
     }
     if (room.status === 'lobby' || startedRoom === room.code) return;
     startedRoom = room.code;
-    const me = settings.peek().players.find((p) => p.isMe) ?? settings.peek().players[0];
+    const me = playBowler();
+    const b = onlineBowler();
     ctl.setCenter(settings.value.centerId);
-    ctl.startLive(room, history, { ...me, isMe: true });
+    ctl.startLive(room, history, { ...me, ...b, isMe: true });
     history = [];
     navigate('game');
   });
