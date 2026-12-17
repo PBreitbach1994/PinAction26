@@ -1,4 +1,4 @@
-import type { LaneTopography, ShotRecord } from '@pinaction/core';
+import type { LaneSurfaceId, LaneTopography, ShotRecord } from '@pinaction/core';
 import type { ClientPlayer } from '../game/session';
 
 /**
@@ -15,6 +15,8 @@ export interface LocalGame {
   startedAt: string;
   /** The lane's tilt and crown (absent = flat). */
   topography?: LaneTopography;
+  /** The lane's surface (absent = synthetic). */
+  surfaceId?: LaneSurfaceId;
 }
 
 const KEY = 'pinaction26.currentGame.v1';

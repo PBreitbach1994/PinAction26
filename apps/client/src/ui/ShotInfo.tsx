@@ -25,6 +25,8 @@ export function ShotInfo() {
         <dd>{Math.round(a.revRpm)} rpm</dd>
         <dt>At arrows</dt>
         <dd>board {a.boardAtArrows.toFixed(1)}</dd>
+        <dt>Track flare</dt>
+        <dd>{a.flareIn != null ? `${a.flareIn.toFixed(1)} in` : '—'}</dd>
         <dt>Breakpoint</dt>
         <dd>
           board {a.breakpointBoard.toFixed(1)} @ {a.breakpointFt.toFixed(0)} ft

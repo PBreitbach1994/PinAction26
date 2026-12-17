@@ -1,6 +1,14 @@
 import { useEffect } from 'preact/hooks';
 import { useState } from 'preact/hooks';
-import { BOWLER_STYLES, describeTopography, getBall, OIL_PATTERNS, getOilPattern, topographyForLane } from '@pinaction/core';
+import {
+  BOWLER_STYLES,
+  describeTopography,
+  getBall,
+  laneSurfaceForLane,
+  OIL_PATTERNS,
+  getOilPattern,
+  topographyForLane,
+} from '@pinaction/core';
 import { BallWall } from './BallWall';
 import { GritPicker, LayoutPicker } from './Equipment';
 import type { BagBall } from '../game/session';
@@ -97,7 +105,9 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
           </select>
         </label>
         <p class="muted small">
-          {s.lane ? describeTopography(topographyForLane(s.lane)) : 'No tilt or crown: the lane plays exactly as the oil says.'}
+          {s.lane
+            ? `${laneSurfaceForLane(s.lane).name}: ${laneSurfaceForLane(s.lane).description} ${describeTopography(topographyForLane(s.lane))}`
+            : 'Synthetic, with no tilt or crown: the lane plays exactly as the oil says.'}
         </p>
       </section>
       <section>

@@ -15,6 +15,8 @@ import {
   type ChallengeDef,
   type Layout,
   type LaneTopography,
+  type LaneSurface,
+  LANE_SURFACES,
   type OilGrid,
   type PinPlacement,
   type PlayerSetup,
@@ -80,6 +82,7 @@ export interface BowlSession {
   readonly currentIndex: number;
   readonly oil: OilGrid;
   readonly topography: LaneTopography;
+  readonly surface: LaneSurface;
   readonly isOver: boolean;
   placementsForNextBall(): PinPlacement[];
   pinsForNextBall(): number[];
@@ -90,14 +93,17 @@ export interface BowlSession {
 export class MatchSession implements BowlSession {
   readonly kind = 'match';
   readonly topography: LaneTopography;
+  readonly surface: LaneSurface;
 
   constructor(
     readonly match: Match,
     readonly players: ClientPlayer[],
     readonly local: LocalGame | null,
     topography: LaneTopography = FLAT,
+    surface: LaneSurface = LANE_SURFACES.synthetic,
   ) {
     this.topography = topography;
+    this.surface = surface;
   }
 
   get currentIndex() {
@@ -155,6 +161,7 @@ export const challengeState = signal<{ def: ChallengeDef; ball: number; perBall:
 export class ChallengeSession implements BowlSession {
   readonly kind = 'challenge';
   readonly topography = FLAT;
+  readonly surface = LANE_SURFACES.synthetic;
   readonly oil: OilGrid;
   private standing: number[][] = [];
 

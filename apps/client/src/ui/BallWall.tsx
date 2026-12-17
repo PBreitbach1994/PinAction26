@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import { BALLS, COVER_PHYSICS, type BallSpec, type Coverstock } from '@pinaction/core';
-import { hookRating, SpecTable } from './Equipment';
+import { hookRating, RatingBars, SpecTable } from './Equipment';
 
 /**
  * Every ball, with filters and full specs. Used to browse, to pick balls for
@@ -53,7 +53,7 @@ export function BallWall({
         </select>
         <select value={sort} onChange={(e) => setSort(e.currentTarget.value as typeof sort)} aria-label="Sort">
           <option value="brand">Sort by brand</option>
-          <option value="hook">Strongest first</option>
+          <option value="hook">Most hook first</option>
           <option value="price">Cheapest first</option>
         </select>
       </div>
@@ -72,7 +72,7 @@ export function BallWall({
                   <span class="ball-brand">{b.brand}</span>
                   <span class="ball-name">{b.name}</span>
                   <span class="muted small">
-                    {COVER_PHYSICS[b.coverstock].label} · hook {hookRating(b)}/10
+                    {COVER_PHYSICS[b.coverstock].label} · hook {hookRating(b)}
                   </span>
                 </span>
                 {b.price != null && <span class="ball-price">${b.price}</span>}
@@ -80,6 +80,7 @@ export function BallWall({
               {open === b.id && (
                 <div class="ball-card-body">
                   <p>{b.description}</p>
+                  <RatingBars ball={b} />
                   <SpecTable ball={b} />
                   {b.sourceUrl && (
                     <a class="small" href={b.sourceUrl} target="_blank" rel="noopener noreferrer">

@@ -1219,3 +1219,19 @@ button.danger {
   flex-direction: column;
   align-items: stretch;
 }
+
+.rating-bars {
+  display: grid;
+  gap: 0.3rem;
+}
+.rating-row {
+  display: grid;
+  grid-template-columns: 4.5rem 1fr 2rem;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+.rating-value {
+  text-align: right;
+  font-weight: 700;
+}

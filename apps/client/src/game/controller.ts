@@ -18,6 +18,8 @@ import {
   type Aim,
   type ChallengeDef,
   type LaneTopography,
+  type LaneSurfaceId,
+  LANE_SURFACES,
   type Rapier,
   type ReleaseQuality,
   type ShotAnalysis,
@@ -110,7 +112,7 @@ export class GameController {
   start(
     players: ClientPlayer[],
     patternId: string,
-    opts: { save: boolean; upload: boolean; topography?: LaneTopography } = { save: true, upload: false },
+    opts: { save: boolean; upload: boolean; topography?: LaneTopography; surfaceId?: LaneSurfaceId } = { save: true, upload: false },
   ) {
     const local: LocalGame | null = opts.save
       ? {
@@ -121,6 +123,7 @@ export class GameController {
           synced: opts.upload,
           startedAt: new Date().toISOString(),
           topography: opts.topography,
+          surfaceId: opts.surfaceId,
         }
       : null;
     if (local) {
@@ -143,12 +146,22 @@ export class GameController {
         });
       }
     }
-    this.begin(new MatchSession(new Match(players, patternId), players, local, opts.topography));
+    this.begin(
+      new MatchSession(new Match(players, patternId), players, local, opts.topography, LANE_SURFACES[opts.surfaceId ?? 'synthetic']),
+    );
   }
 
   /** Continues a game saved on this device. */
   resume(local: LocalGame) {
-    this.begin(new MatchSession(Match.restore(local.players, local.patternId, local.records), local.players, local, local.topography));
+    this.begin(
+      new MatchSession(
+        Match.restore(local.players, local.patternId, local.records),
+        local.players,
+        local,
+        local.topography,
+        LANE_SURFACES[local.surfaceId ?? 'synthetic'],
+      ),
+    );
   }
 
   /**
@@ -156,7 +169,10 @@ export class GameController {
    * a career game). `players` can add what the server doesn't store (bags,
    * career attributes).
    */
-  resumeFromServer(detail: GameDetail, extra: { players?: Partial<ClientPlayer>[]; topography?: LaneTopography } = {}) {
+  resumeFromServer(
+    detail: GameDetail,
+    extra: { players?: Partial<ClientPlayer>[]; topography?: LaneTopography; surfaceId?: LaneSurfaceId } = {},
+  ) {
     const local: LocalGame = {
       localId: newLocalId(),
       patternId: detail.patternId,
@@ -165,6 +181,7 @@ export class GameController {
       synced: true,
       startedAt: detail.createdAt,
       topography: extra.topography,
+      surfaceId: extra.surfaceId,
     };
     queue.adopt(local.localId, detail.id);
     saveLocalGame(local);
@@ -186,6 +203,7 @@ export class GameController {
     this.session = session;
     this.sim.setOil(session.oil);
     this.sim.setTopography(session.topography ?? FLAT);
+    this.sim.setLaneSurface(session.surface);
     this.aims = session.players.map((p) => ({ ...getStyle(p.styleId).defaultAim }));
     this.bagIndex = session.players.map(() => 0);
     game.lastShot.value = null;
@@ -420,6 +438,7 @@ export class GameController {
       const a = game.aim.value;
       const probe = new LaneSim(this.R, cloneOilGrid(s.oil));
       probe.setTopography(s.topography);
+      probe.setLaneSurface(s.surface);
       const line = findPocketLine(probe, this.throwFor(0.7, null));
       probe.world.free();
       game.coaching.value = false;

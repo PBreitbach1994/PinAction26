@@ -1,4 +1,4 @@
-import { BALLS, COVER_PHYSICS, DEFAULT_LAYOUT, LAYOUT_PRESETS, type BallSpec, type Layout } from '@pinaction/core';
+import { BALL_RATINGS, COVER_PHYSICS, DEFAULT_LAYOUT, LAYOUT_PRESETS, type BallSpec, type Layout } from '@pinaction/core';
 
 export const GRITS = [
   { grit: 500, label: '500 sanded (most early read)' },
@@ -78,25 +78,6 @@ export function GritPicker({ value, onChange }: { value: number; onChange: (g: n
   );
 }
 
-const rawHook = (b: BallSpec) => {
-  const cover = COVER_PHYSICS[b.coverstock];
-  return cover.dry * (1 + 8 * b.differential) * (1 + 3 * (b.massBias ?? 0)) * (1 + (2.6 - b.rg) * 1.5);
-};
-const REACTIVE = BALLS.filter((b) => b.coverstock.endsWith('reactive')).map(rawHook);
-const R_MIN = Math.min(...REACTIVE);
-const R_MAX = Math.max(...REACTIVE);
-
-/**
- * A rough 1-10 hook rating from the specs, for sorting and comparing:
- * plastic is 1, urethane 3, and reactive balls spread from 4 to 10 across
- * the range of reactive balls in the game.
- */
-export function hookRating(b: BallSpec): number {
-  if (b.coverstock === 'plastic') return 1;
-  if (b.coverstock === 'urethane') return 3;
-  return 4 + Math.round((6 * (rawHook(b) - R_MIN)) / (R_MAX - R_MIN));
-}
-
 export function SpecTable({ ball }: { ball: BallSpec }) {
   return (
     <dl class="spec-table">
@@ -125,5 +106,35 @@ export function SpecTable({ ball }: { ball: BallSpec }) {
         </>
       )}
     </dl>
+  );
+}
+
+/** Hook rating 0-100, measured by the physics (see core ratingsMeasure.ts). */
+export function hookRating(b: BallSpec): number {
+  return BALL_RATINGS[b.id]?.hook ?? 0;
+}
+
+/** Hook, length and backend, each 0-100, as bars. */
+export function RatingBars({ ball }: { ball: BallSpec }) {
+  const r = BALL_RATINGS[ball.id];
+  if (!r) return null;
+  const rows: [string, number, string][] = [
+    ['Hook', r.hook, 'Total hook, from none to the strongest ball in the game'],
+    ['Length', r.length, 'How far down the lane it goes before it turns'],
+    ['Backend', r.backend, 'How sharply it enters the pins'],
+  ];
+  return (
+    <div class="rating-bars">
+      {rows.map(([label, v, title]) => (
+        <div class="rating-row" key={label} title={title}>
+          <span class="rating-label">{label}</span>
+          <div class="attr-bar">
+            <div style={{ width: `${v}%` }} />
+          </div>
+          <span class="rating-value">{v}</span>
+        </div>
+      ))}
+      <p class="muted small">Measured by throwing every ball on the same shot: a tweener on a fresh 40 ft house shot.</p>
+    </div>
   );
 }
