@@ -206,6 +206,8 @@ export interface GameStats {
   splits: number;
   splitsConverted: number;
   gutters: number;
+  /** Balls thrown at a full rack (the denominator for strike percentage). */
+  firstBalls: number;
   /** Percentage of first balls that were strikes. */
   strikePct: number;
 }
@@ -243,6 +245,7 @@ export function gameStats(game: PlayerGame): GameStats {
     splits,
     splitsConverted,
     gutters,
+    firstBalls,
     strikePct: firstBalls ? Math.round((strikes / firstBalls) * 100) : 0,
   };
 }

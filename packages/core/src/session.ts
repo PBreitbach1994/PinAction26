@@ -1,6 +1,7 @@
 import { getBall } from './balls';
 import { getStyle, type Hand } from './bowler';
-import { applyBreakdown, cloneOilGrid, createOilGrid, getOilPattern, type OilGrid } from './oil';
+import { applyBreakdown, cloneOilGrid, createOilGrid, FEET, getOilPattern, type OilGrid } from './oil';
+import { FT } from './units';
 import { addRoll, currentFrameIndex, isGameComplete, newGame, pinsForNextBall, strikeStreak, type PlayerGame, type Roll } from './scoring';
 import { LaneSim, type PinPlacement, type ShotResult } from './sim';
 
@@ -15,6 +16,64 @@ export interface PlayerSetup {
 export interface PlayerState {
   setup: PlayerSetup;
   game: PlayerGame;
+}
+
+/**
+ * Everything about a ball that the match needs, in a compact form that can be
+ * saved and sent to the server. Live play and restoring a saved game both go
+ * through this, so a restored match is identical to the live one (oil wear
+ * included).
+ */
+export interface ShotRecord {
+  /** Pins (1-10) still standing after the ball. */
+  standing: number[];
+  /** Where the standing pins ended up (respotted there for the next ball). */
+  placements: { num: number; x: number; z: number }[];
+  gutter: boolean;
+  /** Ball track: the first point in each foot of the lane, in metres (rounded). */
+  track: { x: number; z: number }[];
+}
+
+const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
+
+/**
+ * Compacts a simulation result. The oil breakdown only looks at the first
+ * point in each foot of the lane, so keeping exactly those points keeps the
+ * wear the same while shrinking ~700 points to at most 60.
+ */
+export function toShotRecord(result: ShotResult): ShotRecord {
+  const track: { x: number; z: number }[] = [];
+  let lastFoot = -1;
+  for (const p of result.path) {
+    const foot = Math.floor(-p.z / FT);
+    if (foot < 0 || foot >= FEET || foot === lastFoot) continue;
+    lastFoot = foot;
+    track.push({ x: round4(p.x), z: round4(p.z) });
+  }
+  return {
+    standing: [...result.standing],
+    placements: result.placements.map((p) => ({ num: p.num, x: round4(p.x), z: round4(p.z) })),
+    gutter: result.analysis.gutter,
+    track,
+  };
+}
+
+/** Throws if a record isn't a legal follow-on to the pins that were standing. */
+export function validateShotRecord(record: ShotRecord, standingBefore: number[]): void {
+  const after = new Set(record.standing);
+  if (after.size !== record.standing.length) throw new Error('standing pins repeat');
+  for (const p of record.standing) {
+    if (!Number.isInteger(p) || p < 1 || p > 10) throw new Error(`invalid pin ${p}`);
+    if (!standingBefore.includes(p)) throw new Error(`pin ${p} was not standing before the ball`);
+  }
+  const placed = record.placements.map((p) => p.num).sort((a, b) => a - b);
+  const expected = [...record.standing].sort((a, b) => a - b);
+  if (placed.join() !== expected.join()) throw new Error('placements must match the standing pins');
+  for (const p of [...record.placements, ...record.track]) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || Math.abs(p.x) > 2 || p.z > 1 || p.z < -25)
+      throw new Error('position out of range');
+  }
+  if (record.track.length > FEET) throw new Error('track too long');
 }
 
 /** Things worth celebrating (or groaning about) after a ball. */
@@ -79,7 +138,15 @@ export class Match {
   }
 
   /** Records the result of a shot from the simulation and moves the game on. */
+  /** Records a ball straight from the simulation. */
   recordShot(result: ShotResult): ShotOutcome {
+    return this.recordShotRecord(toShotRecord(result));
+  }
+
+  /** Records a ball from its compact record (live play, restore and server validation). */
+  recordShotRecord(result: ShotRecord): ShotOutcome {
+    if (this.isOver) throw new Error('The match is over');
+    validateShotRecord(result, this.pinsForNextBall());
     const player = this.currentPlayer;
     const before = this.pinsForNextBall();
     const fresh = before.length === 10;
@@ -87,8 +154,8 @@ export class Match {
     const frameBefore = player.game.frames[frameIndex];
     const prevRoll = frameBefore?.rolls[frameBefore.rolls.length - 1];
 
-    const roll = addRoll(player.game, before, result.standing, result.analysis.gutter);
-    applyBreakdown(this.oil, result.path);
+    const roll = addRoll(player.game, before, result.standing, result.gutter);
+    applyBreakdown(this.oil, result.track);
 
     const events: ShotEvent[] = [];
     const streak = strikeStreak(player.game);
@@ -126,6 +193,19 @@ export class Match {
         return;
       }
     }
+  }
+
+  /** Rebuilds a match from its saved balls, in order. */
+  static restore(setups: PlayerSetup[], patternId: string, records: ShotRecord[]): Match {
+    const m = new Match(setups, patternId);
+    for (const r of records) m.recordShotRecord(r);
+    return m;
+  }
+
+  /** Who bowls next and at which frame (both 0-based), or null when the match is over. */
+  nextBall(): { playerIndex: number; frameIndex: number } | null {
+    if (this.isOver) return null;
+    return { playerIndex: this.current, frameIndex: currentFrameIndex(this.currentPlayer.game) };
   }
 
   /** Resets the lane conditions (as if freshly oiled). */

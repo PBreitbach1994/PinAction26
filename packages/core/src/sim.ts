@@ -110,6 +110,15 @@ export function pinHullPoints(): Float32Array {
 
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
+/**
+ * Floors are solid slabs this thick (half-height, metres). Thin boxes let a
+ * ball pressed hard by pins be pushed out of the bottom; see
+ * "the ball never leaves the lane" in test/physics.test.ts.
+ */
+const SLAB = 1;
+/** Below this the ball has left the world (it can't really get here). */
+const OUT_OF_WORLD_Y = -PIT_DEPTH - 0.5;
+
 /** Approximate pin moments of inertia about its centre of gravity (kg m^2). */
 const PIN_INERTIA = { x: 0.0185, y: 0.0021, z: 0.0185 };
 
@@ -129,10 +138,14 @@ export function pinColliderDesc(R: Rapier, hull: Float32Array = pinHullPoints())
   );
 }
 
-/** The lane surface collider description (without position). */
-export function laneSurfaceDesc(R: Rapier, halfLength: number): RAPIER.ColliderDesc {
+/**
+ * The lane surface collider: a solid slab whose top is at y = 0, centred on
+ * `centreZ`. Shared by the game and the tests.
+ */
+export function laneSurfaceDesc(R: Rapier, halfLength: number, centreZ = 0): RAPIER.ColliderDesc {
   return (
-    R.ColliderDesc.cuboid(HALF_WIDTH, 0.05, halfLength)
+    R.ColliderDesc.cuboid(HALF_WIDTH, SLAB, halfLength)
+      .setTranslation(0, -SLAB, centreZ)
       .setFriction(0)
       .setFrictionCombineRule(R.CoefficientCombineRule.Min)
       // Low and "Min" so pins settle instead of rocking.
@@ -199,13 +212,13 @@ export class LaneSim {
     // computed from the oil pattern in applyLaneFriction(), and pins get
     // theirs because their colliders use the "Max" combine rule.
     const laneLen = APPROACH_LENGTH - PIN_DECK_END_Z;
-    this.fixed(laneSurfaceDesc(R, laneLen / 2).setTranslation(0, -0.05, APPROACH_LENGTH - laneLen / 2));
+    this.fixed(laneSurfaceDesc(R, laneLen / 2, APPROACH_LENGTH - laneLen / 2));
     // Gutters, either side, running the full length.
     const gutterLen = 0 - PIN_DECK_END_Z;
     for (const s of [-1, 1]) {
       this.fixed(
-        R.ColliderDesc.cuboid(GUTTER_WIDTH / 2, 0.05, gutterLen / 2 + 0.5)
-          .setTranslation(s * (HALF_WIDTH + GUTTER_WIDTH / 2), -GUTTER_DEPTH - 0.05, PIN_DECK_END_Z / 2 + 0.5)
+        R.ColliderDesc.cuboid(GUTTER_WIDTH / 2, SLAB, gutterLen / 2 + 0.5)
+          .setTranslation(s * (HALF_WIDTH + GUTTER_WIDTH / 2), -GUTTER_DEPTH - SLAB, PIN_DECK_END_Z / 2 + 0.5)
           .setFriction(0.25)
           .setRestitution(0.1),
       );
@@ -218,8 +231,9 @@ export class LaneSim {
       // Kickbacks: tall side walls around the pin deck.
       const kbStart = HEADPIN_Z + 0.9;
       this.fixed(
-        R.ColliderDesc.cuboid(0.03, KICKBACK_HEIGHT / 2, (kbStart - PIT_END_Z) / 2)
-          .setTranslation(s * (HALF_WIDTH + GUTTER_WIDTH + 0.03), KICKBACK_HEIGHT / 2 - PIT_DEPTH, (kbStart + PIT_END_Z) / 2)
+        // From the pit floor up to KICKBACK_HEIGHT above the deck, as on a real lane.
+        R.ColliderDesc.cuboid(0.05, (KICKBACK_HEIGHT + PIT_DEPTH) / 2, (kbStart - PIT_END_Z) / 2)
+          .setTranslation(s * (HALF_WIDTH + GUTTER_WIDTH + 0.05), (KICKBACK_HEIGHT - PIT_DEPTH) / 2, (kbStart + PIT_END_Z) / 2)
           .setFriction(0.3)
           .setRestitution(0.55),
       );
@@ -239,14 +253,14 @@ export class LaneSim {
     const pitLen = PIN_DECK_END_Z - PIT_END_Z;
     const pitHalfW = HALF_WIDTH + GUTTER_WIDTH + 0.1;
     this.fixed(
-      R.ColliderDesc.cuboid(pitHalfW, 0.05, pitLen / 2 + 0.2)
-        .setTranslation(0, -PIT_DEPTH - 0.05, (PIN_DECK_END_Z + PIT_END_Z) / 2)
+      R.ColliderDesc.cuboid(pitHalfW, SLAB, pitLen / 2 + 0.2)
+        .setTranslation(0, -PIT_DEPTH - SLAB, (PIN_DECK_END_Z + PIT_END_Z) / 2)
         .setFriction(0.9)
         .setRestitution(0.05),
     );
     this.fixed(
-      R.ColliderDesc.cuboid(pitHalfW, 0.6, 0.05)
-        .setTranslation(0, 0.25, PIT_END_Z - 0.05)
+      R.ColliderDesc.cuboid(pitHalfW, 0.8, 0.3)
+        .setTranslation(0, 0.4, PIT_END_Z - 0.3)
         .setFriction(0.9)
         .setRestitution(0.05),
     );
@@ -446,6 +460,8 @@ export class LaneSim {
     if (!this.ballGone && (p.y < -PIT_DEPTH + BALL_RADIUS + 0.05 || p.z < PIT_END_Z + 0.2) && p.z < PIN_DECK_END_Z) {
       this.ballGone = true;
     }
+    // Safety net: a ball that somehow left the world ends the shot now.
+    if (p.y < OUT_OF_WORLD_Y && this.reachedPinsAt === null) this.reachedPinsAt = this.time;
     // Ball stopped dead on the lane (too slow): end the shot.
     if (this.reachedPinsAt === null && this.time > 1 && Math.hypot(v.x, v.z) < 0.05) this.reachedPinsAt = this.time;
   }

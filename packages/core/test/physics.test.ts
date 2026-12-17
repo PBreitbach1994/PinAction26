@@ -121,14 +121,19 @@ describe('lines and pin carry', () => {
   });
 
   it('a better entry angle carries better than a straight-on pocket hit', async () => {
-    const sim = await makeSim();
+    // Pin collisions are chaotic, and a reused simulation's history changes
+    // the engine's internal ordering, so each hit gets a fresh simulation.
+    const { initPhysics, createOilGrid, getOilPattern } = await import('../src/index');
+    const R = await initPhysics();
+    const grid = createOilGrid(getOilPattern('house-40'));
     const rate = (angle: number) => {
       let s = 0;
-      for (let b = 15.5; b <= 19.5; b += 0.5)
-        if (sim.simulatePinHit({ board: b, entryAngleDeg: angle, speedMph: 15 }).standing.length === 0) s++;
+      for (let b = 15.5; b <= 19.51; b += 0.25)
+        if (new LaneSim(R, grid).simulatePinHit({ board: b, entryAngleDeg: angle, speedMph: 15 }).standing.length === 0) s++;
       return s;
     };
-    expect(rate(6)).toBeGreaterThan(rate(0));
+    // Measured: 0 degrees 6/17, 6 degrees 12/17.
+    expect(rate(6)).toBeGreaterThanOrEqual(rate(0) + 3);
   });
 
   it('a head-on nose hit leaves pins, and so does a light hit', async () => {
@@ -199,4 +204,37 @@ describe('bowler styles', () => {
       expect(Math.abs(a.boardAtPins - 17.5), s.id).toBeLessThan(2.5);
     }
   });
+});
+
+describe('containment', () => {
+  it('the ball never leaves the lane, pit or kickbacks (regression: it sank through the deck or hopped a kickback)', async () => {
+    const { BOWLER_STYLES, powerToSpeed, PIT_DEPTH, HALF_WIDTH, GUTTER_WIDTH } = await import('../src/index');
+    const sim = await makeSim();
+    const wall = HALF_WIDTH + GUTTER_WIDTH + 0.05;
+    let shots = 0;
+    for (const style of BOWLER_STYLES)
+      for (const power of [0, 1])
+        for (const target of [5, 14, 20, 26, 35])
+          for (const err of [-1.3, 1.3]) {
+            if (++shots % 3) continue; // a spread of 60 shots
+            sim.setPins(LaneSim.fullRack());
+            sim.throwBall({
+              hand: 'right',
+              ballId: 'hybrid-benchmark',
+              ...style.defaultAim,
+              targetBoard: target,
+              speedMph: powerToSpeed(power, style.speedRange),
+              revRpm: style.revRate,
+              axisTiltDeg: style.axisTilt,
+              launchErrorDeg: err,
+            });
+            while (!sim.isSettled()) {
+              sim.step();
+              const p = sim.ballPose()!.position;
+              expect(p.y, `${style.id} ${power} ${target} ${err}`).toBeGreaterThan(-PIT_DEPTH - 0.01);
+              expect(Math.abs(p.x), `${style.id} ${power} ${target} ${err}`).toBeLessThan(wall);
+            }
+            expect(sim.time).toBeLessThan(10);
+          }
+  }, 120_000);
 });
