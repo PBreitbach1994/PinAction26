@@ -64,3 +64,14 @@ test('settings persist across reloads', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByLabel('Sound effects')).not.toBeChecked();
 });
+
+test('the coach finds a line in a background worker', async ({ page }) => {
+  const errors = await openGame(page);
+  await startGame(page);
+  await expect(page.locator('button.bowl')).toHaveText('Bowl', { timeout: SLOW ? 60_000 : 20_000 });
+  const worker = page.waitForEvent('worker');
+  await page.getByRole('button', { name: /Find my line/ }).click();
+  expect((await worker).url()).toMatch(/coach/);
+  await expect(page.locator('.coach-tip')).toContainText(/Aim at board|No pocket line/, { timeout: SLOW ? 120_000 : 30_000 });
+  expect(errors).toEqual([]);
+});

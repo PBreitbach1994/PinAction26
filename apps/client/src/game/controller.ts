@@ -1,9 +1,7 @@
 import { batch, signal } from '@preact/signals';
 import {
   BOARDS,
-  cloneOilGrid,
   createOilGrid,
-  findPocketLine,
   FLAT,
   getOilPattern,
   getStyle,
@@ -29,6 +27,7 @@ import type { LaneScene } from '../render/laneScene';
 import { sound } from '../audio';
 import { settings } from '../settings';
 import type { Celebration } from './celebrations';
+import { Coach, coachRequest, type CoachReply } from './coach';
 import { newLocalId, saveLocalGame, type LocalGame } from '../net/localGame';
 import { queue } from '../net/account';
 import type { GameDetail } from '../net/api';
@@ -89,6 +88,7 @@ export class GameController {
   session: BowlSession | null = null;
   private sim: LaneSim;
   private meter = new TimingMeter();
+  private coach: Coach | null = null;
   private aims: Aim[] = [];
   private bagIndex: number[] = [];
   private accumulator = 0;
@@ -518,23 +518,26 @@ export class GameController {
     if (!s || game.phase.value !== 'aiming') return;
     game.coaching.value = true;
     game.coach.value = null;
-    // Let the "thinking" state render before the search blocks for a moment.
-    setTimeout(() => {
-      const a = game.aim.value;
-      const probe = new LaneSim(this.R, cloneOilGrid(s.oil));
-      probe.setTopography(s.topography);
-      probe.setLaneSurface(s.surface);
-      const line = findPocketLine(probe, this.throwFor(0.7, null));
-      probe.world.free();
+    this.coach ??= new Coach(this.R);
+    const asked = s;
+    const req = coachRequest(0, s.oil, s.topography, s.surface, this.throwFor(0.7, null));
+    const run = (): Promise<CoachReply> => this.coach!.find(req).then((r) => (r.error === 'retry' ? this.coach!.find(req) : r));
+    void run().then((reply) => {
       game.coaching.value = false;
+      // Ignore an answer that arrives after the player moved on.
+      if (this.session !== asked || game.phase.value !== 'aiming') return;
+      const a = game.aim.value;
+      const line = reply.line;
       if (!line) {
-        game.coach.value = `No pocket line from board ${a.laydownBoard} with this hook. Try moving your feet or changing the hook.`;
+        game.coach.value = reply.error
+          ? 'The coach could not read the lane just now. Try again.'
+          : `No pocket line from board ${a.laydownBoard} with this hook. Try moving your feet or changing the hook.`;
         return;
       }
       const t = Math.round(line.targetBoard * 2) / 2;
       this.adjustAim({ targetBoard: t });
       game.coach.value = `Aim at board ${t} with about 70% power. Breakpoint near board ${line.analysis.breakpointBoard.toFixed(0)} at ${line.analysis.breakpointFt.toFixed(0)} ft, entering at ${line.analysis.entryAngleDeg.toFixed(1)}°.`;
-    }, 30);
+    });
   }
 }
 

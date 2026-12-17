@@ -39,5 +39,3 @@ Decisions so far:
   game must be simulated on a fresh `LaneSim` on both sides, and JavaScript's
   `Math.sin`/`exp` can differ by a last bit between browsers; both need
   handling before tournament scores are verified rather than trusted.
-- The coach ("Find my line") runs on the main thread and pauses the game for
-  about a second on slow devices; move it to a Web Worker.
