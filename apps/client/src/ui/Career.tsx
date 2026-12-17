@@ -4,6 +4,7 @@ import {
   ATTRIBUTE_MAX,
   ATTRIBUTES,
   BOWLER_STYLES,
+  DEFAULT_LAYOUT,
   EVENTS,
   getBall,
   getEvent,
@@ -11,6 +12,7 @@ import {
   TIERS,
   xpForLevel,
   type Attribute,
+  type BallSpec,
   type Layout,
 } from '@pinaction/core';
 import { account } from '../net/account';
@@ -27,6 +29,8 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
   const [career, setCareer] = useState<CareerData | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>('overview');
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
+  /** A ball being bought: chosen in the shop, drilled here before paying. */
+  const [buying, setBuying] = useState<{ ball: BallSpec; layout: Layout } | null>(null);
 
   useEffect(() => {
     if (a.status === 'signed-in') api.career().then(setCareer, (e: Error) => setMessage({ text: e.message, bad: true }));
@@ -55,18 +59,46 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
     return <div class="screen career">{message ? <p class="error">{message.text}</p> : <p class="muted">Loading…</p>}</div>;
   if (career === null) return <StartCareer onStart={(style, hand) => act(() => api.startCareer(style, hand))} />;
 
+  if (tab === 'shop' && buying)
+    return (
+      <div class="screen career buy-ball">
+        <h2>Drill your {buying.ball.name}</h2>
+        <p class="muted">
+          {buying.ball.brand} · {buying.ball.coverstockName ?? buying.ball.coverstock} · ${buying.ball.price ?? 0}. Choose where the pro
+          shop drills the holes: the layout sets how much the core flares and when the ball turns. You can redrill later (it costs).
+        </p>
+        <LayoutPicker value={buying.layout} onChange={(layout) => setBuying({ ...buying, layout })} />
+        {message && <p class={message.bad ? 'error' : 'ok'}>{message.text}</p>}
+        <div class="challenge-actions">
+          <button
+            class="primary"
+            onClick={() =>
+              void act(() => api.buyBall(buying.ball.id, buying.layout), `Bought the ${buying.ball.name}.`).then(() => {
+                setBuying(null);
+                setTab('bag');
+              })
+            }
+          >
+            Drill and buy for ${buying.ball.price ?? 0}
+          </button>
+          <button onClick={() => setBuying(null)}>Back to the shop</button>
+        </div>
+      </div>
+    );
+
   if (tab === 'shop')
     return (
       <BallWall
         title="Pro shop"
-        note={`You have $${career.state.money}. New balls come drilled with the benchmark layout; change it in your bag.`}
+        note={`You have $${career.state.money}. Pick a ball, then choose its layout.`}
         action={{
           label: (b) => `Buy for $${b.price ?? 0}`,
           disabled: (b) =>
             career.arsenal.length >= 8 ? 'Your bag is full (8)' : (b.price ?? 0) > career.state.money ? `Needs $${b.price}` : null,
-          // After buying, show the bag with the new ball (and the confirmation).
-          run: (b) =>
-            void act(() => api.buyBall(b.id, { pinToPapIn: 4.5, drillAngleDeg: 50 }), `Bought the ${b.name}.`).then(() => setTab('bag')),
+          run: (b) => {
+            setMessage(null);
+            setBuying({ ball: b, layout: { ...DEFAULT_LAYOUT } });
+          },
         }}
         onClose={() => setTab('bag')}
       />

@@ -69,8 +69,13 @@ test('career pro shop sells balls for prize money', async ({ page }) => {
   await page.getByLabel('Sort').selectOption('price');
   await page.locator('.ball-card-head').first().click();
   await page.getByRole('button', { name: /Buy for \$/ }).click();
+  // Choose the layout before paying.
+  await page.getByLabel('Drilling').selectOption('skid-snap');
+  await page.getByRole('button', { name: /Drill and buy for \$/ }).click();
   await expect(page.getByText(/^Bought the /)).toBeVisible();
   await expect(page.locator('.owned-ball')).toHaveCount(3);
+  // The new ball is drilled the way it was chosen.
+  await expect(page.locator('.owned-ball').last()).toContainText('70° x 4"');
 });
 
 test('admins see whether Cloudflare sync is on', async ({ page }) => {
