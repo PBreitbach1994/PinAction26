@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { ballGrip, getBall, type BallSpec } from './balls';
+import { ballGrip, getBall, type BallSetup, type BallSpec } from './balls';
+import { FLAT, slopeAt, type LaneTopography } from './topography';
 import {
   APPROACH_LENGTH,
   GUTTER_DEPTH,
@@ -169,6 +170,9 @@ export class LaneSim {
   private pins: (RAPIER.RigidBody | null)[] = new Array(10).fill(null);
   private ball: RAPIER.RigidBody | null = null;
   private ballSpec: BallSpec = getBall('');
+  private ballSetup: BallSetup = {};
+  private grip = ballGrip(getBall(''));
+  private topography: LaneTopography = FLAT;
   private bumperColliders: RAPIER.Collider[] = [];
   private oil: OilGrid;
   private throwParams: ThrowParams | null = null;
@@ -266,6 +270,10 @@ export class LaneSim {
     );
   }
 
+  setTopography(t: LaneTopography) {
+    this.topography = t;
+  }
+
   setBumpers(on: boolean) {
     for (const c of this.bumperColliders) c.setEnabled(on);
   }
@@ -331,6 +339,8 @@ export class LaneSim {
     this.throwParams = t;
     const R = this.R;
     this.ballSpec = getBall(t.ballId);
+    this.ballSetup = t.equipment ?? {};
+    this.grip = ballGrip(this.ballSpec, this.ballSetup);
     const m = ballMass(this.ballSpec.weightLb);
     const I = m * (this.ballSpec.rg * IN) ** 2;
     const s = releaseState(t);
@@ -380,7 +390,7 @@ export class LaneSim {
 
     const m = ballMass(this.ballSpec.weightLb);
     const I = m * (this.ballSpec.rg * IN) ** 2;
-    const grip = ballGrip(this.ballSpec);
+    const grip = this.grip;
     const cover = oilCoverage(oilAt(this.oil, p.x, p.z));
     const mu = LANE_PHYSICS.muDry * grip.dry * (1 - cover) + LANE_PHYSICS.muOil * grip.oil * cover;
 
@@ -401,7 +411,10 @@ export class LaneSim {
       jx -= (v.x / speed) * rr;
       jz -= (v.z / speed) * rr;
     }
-    b.applyImpulse({ x: jx, y: 0, z: jz }, true);
+    // Lane topography: gravity along the slope across the lane.
+    const slope = slopeAt(this.topography, p.x, p.z);
+    const jSlope = -m * G * slope * SIM_DT;
+    b.applyImpulse({ x: jx + jSlope, y: 0, z: jz }, true);
     // Torque from the friction at the contact point: r x J, r = (0, -R, 0).
     b.applyTorqueImpulse({ x: -BALL_RADIUS * jz, y: 0, z: BALL_RADIUS * jx }, true);
 

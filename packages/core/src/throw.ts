@@ -1,5 +1,6 @@
 import { ARROWS_DISTANCE, boardToX, mirrorBoard } from './lane';
 import type { Hand } from './bowler';
+import type { BallSetup } from './balls';
 import { DEG, IN, LB, MPH, RPM } from './units';
 
 /**
@@ -20,6 +21,8 @@ export interface ThrowParams {
   axisTiltDeg: number;
   /** Launch-angle error from a mistimed release, in degrees. Positive = misses outward (towards the hand side gutter). */
   launchErrorDeg: number;
+  /** How this particular ball is drilled and surfaced (defaults: benchmark layout, factory finish). */
+  equipment?: BallSetup;
 }
 
 export interface Vec3 {
