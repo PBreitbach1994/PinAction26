@@ -104,6 +104,35 @@ describe('server replay', () => {
   });
 });
 
+describe('frame rate does not change the result', () => {
+  it('advancing a few steps per frame ends on the same step as the server (regression: the game checked once per frame and overshot)', () => {
+    // A release where the old loop disagreed on slow frames (6 of 90 shots at 60-180 steps a frame).
+    const release = { speedMph: 17.2, revRpm: 405, axisRotationDeg: 60, axisTiltDeg: 18 };
+    const throws = [5, 8, 8.5, 8.75, 9.25, 11].map((targetBoard) => ({ ...TWEENER, ...release, targetBoard }));
+    for (const t of throws) {
+      const server = new LaneSim(
+        R,
+        new Match([{ name: 'A', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false }], 'house-40').oil,
+      );
+      server.setPins(LaneSim.fullRack());
+      const expected = toShotRecord(server.simulateShot(t));
+      server.dispose();
+      // From a fast device (3 steps a frame) to the game's cap on a very slow one (60), and beyond.
+      for (const perFrame of [3, 23, 60, 180]) {
+        const device = new LaneSim(
+          R,
+          new Match([{ name: 'A', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false }], 'house-40').oil,
+        );
+        device.setPins(LaneSim.fullRack());
+        device.throwBall(t);
+        while (!device.advance(perFrame));
+        expect(toShotRecord(device.result()), `${perFrame} steps a frame`).toEqual(expected);
+        device.dispose();
+      }
+    }
+  });
+});
+
 describe('plausible throws', () => {
   const player = (styleId: string) => ({ hand: 'right', styleId });
 

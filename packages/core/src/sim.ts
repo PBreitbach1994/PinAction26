@@ -708,10 +708,24 @@ export class LaneSim {
     return this.result();
   }
 
+  /**
+   * Runs up to `maxSteps` steps, stopping at the exact step the shot settles
+   * (never past it). Returns whether it has settled. The game calls this a
+   * few steps per frame; the server runs it to the end. Both end on the same
+   * step whatever the frame rate, so the result is identical.
+   */
+  advance(maxSteps: number): boolean {
+    for (let i = 0; i < maxSteps; i++) {
+      if (this.isSettled()) return true;
+      this.step();
+    }
+    return this.isSettled();
+  }
+
   /** Runs a whole shot without rendering (tests, tuning, server verification). */
   simulateShot(t: ThrowParams): ShotResult {
     this.throwBall(t);
-    while (!this.isSettled()) this.step();
+    this.advance(Infinity);
     return this.result();
   }
 

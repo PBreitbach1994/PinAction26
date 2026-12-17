@@ -523,13 +523,12 @@ export class GameController {
     }
     if (phase === 'rolling') {
       this.accumulator += dt * (this.fastForward ? 3 : 1);
-      let steps = 0;
-      while (this.accumulator >= SIM_DT && steps < MAX_STEPS_PER_FRAME * (this.fastForward ? 3 : 1)) {
-        this.sim.step();
-        this.accumulator -= SIM_DT;
-        steps++;
-      }
-      if (steps >= MAX_STEPS_PER_FRAME) this.accumulator = 0; // slow device: don't spiral
+      // Step at most the time that has passed, but never past the step where
+      // the shot settles: the server replays the shot to exactly that step.
+      const want = Math.min(Math.floor(this.accumulator / SIM_DT), MAX_STEPS_PER_FRAME * (this.fastForward ? 3 : 1));
+      this.sim.advance(want);
+      this.accumulator -= want * SIM_DT;
+      if (want >= MAX_STEPS_PER_FRAME) this.accumulator = 0; // slow device: don't spiral
       const v = this.sim.ballVelocity();
       const pose = this.sim.ballPose();
       if (v && pose) sound.setRolling(Math.hypot(v.x, v.z), Math.abs(pose.position.x) < HALF_WIDTH && pose.position.y > 0.05);
