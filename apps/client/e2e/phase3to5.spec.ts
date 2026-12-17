@@ -1,0 +1,80 @@
+import { expect, test } from '@playwright/test';
+import { bowl, openGame, SLOW } from './helpers';
+
+test('the ball wall shows real balls with their published specs', async ({ page }) => {
+  await openGame(page);
+  await page.getByRole('button', { name: /Ball wall/ }).click();
+  await page.getByLabel('Brand').selectOption('Storm');
+  await page.getByRole('button', { name: /Ion Max/ }).click();
+  const card = page.locator('.ball-card.open');
+  await expect(card).toContainText('2.470');
+  await expect(card).toContainText('0.055');
+  await expect(card.getByRole('link', { name: 'Specs source' })).toHaveAttribute('href', /^https:\/\//);
+});
+
+test('a bowler can carry two balls and switch between them', async ({ page }) => {
+  await openGame(page);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('button', { name: '+ Add a ball' }).click();
+  await page.getByLabel('Coverstock').selectOption('plastic');
+  await page.locator('.ball-card-head').first().click();
+  await page.getByRole('button', { name: 'Add to bag' }).click();
+  await expect(page.locator('.bag-ball')).toHaveCount(2);
+  await page.getByLabel('Lane').selectOption('7');
+  await page.getByRole('button', { name: 'Start game' }).click();
+  const picker = page.locator('.ball-picker button');
+  await expect(picker).toHaveCount(2);
+  await picker.nth(1).click();
+  await expect(picker.nth(1)).toHaveClass(/on/);
+  await bowl(page);
+  await expect(page.locator('.panel.shot')).toContainText('mph', { timeout: SLOW ? 150_000 : 45_000 });
+});
+
+test('a challenge racks its leave and keeps score', async ({ page }) => {
+  await openGame(page);
+  await page.getByRole('button', { name: /Challenges/ }).click();
+  await expect(page.locator('.challenge-card').first()).toContainText('Today');
+  await page.locator('.challenge-card', { hasText: 'Corner pins' }).getByRole('button', { name: 'Play' }).click();
+  await expect(page.locator('.challenge-board')).toContainText('of 10');
+  await bowl(page);
+  const first = page.locator('.challenge-board .frame').first().locator('.frame-total');
+  await expect(first).toHaveText(/^(\+1|·)$/, { timeout: SLOW ? 150_000 : 45_000 });
+});
+
+test('career: start, enter league night, bowl the first ball of game 1', async ({ page }) => {
+  await openGame(page);
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('button', { name: 'Start career' }).click();
+  await expect(page.locator('.money')).toHaveText('$150');
+  await page.getByRole('tab', { name: 'Events' }).click();
+  await page.locator('.challenge-card', { hasText: 'Tuesday League Night' }).getByRole('button', { name: /Enter/ }).click();
+  await expect(page.locator('.active-event')).toContainText('game 1 of 3');
+  await page.getByRole('button', { name: 'Bowl game 1' }).click();
+  await expect(page.locator('.score-row')).toHaveCount(1);
+  // The career bag (house plastic and the benchmark hybrid) is available.
+  await expect(page.locator('.ball-picker button')).toHaveCount(2);
+  await bowl(page);
+  await expect(page.locator('.save-chip')).toHaveText('Saved', { timeout: SLOW ? 150_000 : 45_000 });
+  await page.getByTitle('Quit to menu').click();
+  await page.getByRole('button', { name: /Career/ }).click();
+  await expect(page.getByRole('button', { name: 'Continue game' })).toBeVisible();
+});
+
+test('career pro shop sells balls for prize money', async ({ page }) => {
+  await openGame(page);
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('button', { name: 'Start career' }).click();
+  await page.getByRole('tab', { name: 'Bag & pro shop' }).click();
+  await page.getByRole('button', { name: 'Visit the pro shop' }).click();
+  await page.getByLabel('Sort').selectOption('price');
+  await page.locator('.ball-card-head').first().click();
+  await page.getByRole('button', { name: /Buy for \$/ }).click();
+  await expect(page.getByText(/^Bought the /)).toBeVisible();
+  await expect(page.locator('.owned-ball')).toHaveCount(3);
+});
+
+test('admins see whether Cloudflare sync is on', async ({ page }) => {
+  await openGame(page, { user: 'admin@test.local' });
+  await page.getByRole('button', { name: 'Admin: player list' }).click();
+  await expect(page.getByText('Cloudflare sync is off')).toBeVisible();
+});

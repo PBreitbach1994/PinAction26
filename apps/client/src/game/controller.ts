@@ -1,8 +1,10 @@
 import { batch, signal } from '@preact/signals';
 import {
   BOARDS,
+  cloneOilGrid,
   createOilGrid,
   findPocketLine,
+  FLAT,
   getOilPattern,
   getStyle,
   HALF_WIDTH,
@@ -13,26 +15,24 @@ import {
   releaseQuality,
   SIM_DT,
   TimingMeter,
-  cloneOilGrid,
-  toShotRecord,
   type Aim,
-  type PlayerSetup,
+  type ChallengeDef,
+  type LaneTopography,
   type Rapier,
   type ReleaseQuality,
   type ShotAnalysis,
-  type ShotOutcome,
   type ThrowParams,
 } from '@pinaction/core';
 import type { LaneScene } from '../render/laneScene';
 import { sound } from '../audio';
 import { settings } from '../settings';
-import { celebrationFor, type Celebration } from './celebrations';
+import type { Celebration } from './celebrations';
 import { newLocalId, saveLocalGame, type LocalGame } from '../net/localGame';
 import { queue } from '../net/account';
 import type { GameDetail } from '../net/api';
+import { bagFor, bowlerFor, ChallengeSession, MatchSession, type BagBall, type BowlSession, type ClientPlayer } from './session';
 
-/** A bowler as the client knows them: the rules' setup plus "is this the signed-in user". */
-export type ClientPlayer = PlayerSetup & { isMe?: boolean };
+export type { ClientPlayer, BagBall } from './session';
 
 export type Phase = 'aiming' | 'swinging' | 'rolling' | 'result' | 'over';
 
@@ -46,9 +46,11 @@ export interface LastShot {
 /** UI-facing state. Components read these signals; only the controller writes them. */
 export const game = {
   phase: signal<Phase>('aiming'),
-  /** Bumped whenever the match changes, so the scoreboard re-renders. */
+  /** Bumped whenever the session changes, so the scoreboard re-renders. */
   version: signal(0),
   aim: signal<Aim>({ laydownBoard: 14, targetBoard: 9, axisRotationDeg: 45 }),
+  /** Which ball in the current player's bag is selected. */
+  bagIndex: signal(0),
   meter: signal({ phase: 'idle' as TimingMeter['phase'], position: 0, power: 0 }),
   lastShot: signal<LastShot | null>(null),
   celebration: signal<(Celebration & { id: number }) | null>(null),
@@ -67,14 +69,16 @@ const MAX_FRAME_DT = 0.25;
 const MAX_STEPS_PER_FRAME = 60;
 
 /**
- * Runs a game: owns the Match (rules), the LaneSim (physics) and drives the
- * LaneScene (graphics) each frame.
+ * Runs whatever is being bowled (a game or a challenge): owns the LaneSim
+ * (physics) and drives the LaneScene (graphics) each frame; the session owns
+ * the rules and saving.
  */
 export class GameController {
-  match: Match | null = null;
+  session: BowlSession | null = null;
   private sim: LaneSim;
   private meter = new TimingMeter();
   private aims: Aim[] = [];
+  private bagIndex: number[] = [];
   private accumulator = 0;
   private resultTimer = 0;
   private fastForward = false;
@@ -89,15 +93,26 @@ export class GameController {
     this.sim.onImpact = (_kind, strength) => sound.clack(strength);
   }
 
-  /** The game being played and how it is saved (null for the rack shown behind the menu). */
-  local: LocalGame | null = null;
+  /** The current game's rules, when a game (not a challenge) is being bowled. */
+  get match(): Match | null {
+    return this.session instanceof MatchSession ? this.session.match : null;
+  }
+
+  /** How the current game is saved (null for challenges and the rack behind the menu). */
+  get local(): LocalGame | null {
+    return this.session instanceof MatchSession ? this.session.local : null;
+  }
 
   /**
    * Starts a new game. With `save`, the game is kept on this device after
    * every ball; with `upload` it is also sent to the server.
    */
-  start(players: ClientPlayer[], patternId: string, opts: { save: boolean; upload: boolean } = { save: true, upload: false }) {
-    this.local = opts.save
+  start(
+    players: ClientPlayer[],
+    patternId: string,
+    opts: { save: boolean; upload: boolean; topography?: LaneTopography } = { save: true, upload: false },
+  ) {
+    const local: LocalGame | null = opts.save
       ? {
           localId: newLocalId(),
           patternId,
@@ -105,14 +120,15 @@ export class GameController {
           records: [],
           synced: opts.upload,
           startedAt: new Date().toISOString(),
+          topography: opts.topography,
         }
       : null;
-    if (this.local) {
-      saveLocalGame(this.local);
+    if (local) {
+      saveLocalGame(local);
       if (opts.upload) {
         queue.push({
           type: 'create',
-          localId: this.local.localId,
+          localId: local.localId,
           body: {
             patternId,
             players: players.map((p) => ({
@@ -127,28 +143,37 @@ export class GameController {
         });
       }
     }
-    this.begin(new Match(players, patternId));
+    this.begin(new MatchSession(new Match(players, patternId), players, local, opts.topography));
   }
 
   /** Continues a game saved on this device. */
   resume(local: LocalGame) {
-    this.local = local;
-    this.begin(Match.restore(local.players, local.patternId, local.records));
+    this.begin(new MatchSession(Match.restore(local.players, local.patternId, local.records), local.players, local, local.topography));
   }
 
-  /** Continues a game saved on the server (e.g. started on another device). */
-  resumeFromServer(detail: GameDetail) {
+  /**
+   * Continues a game saved on the server (e.g. started on another device, or
+   * a career game). `players` can add what the server doesn't store (bags,
+   * career attributes).
+   */
+  resumeFromServer(detail: GameDetail, extra: { players?: Partial<ClientPlayer>[]; topography?: LaneTopography } = {}) {
     const local: LocalGame = {
       localId: newLocalId(),
       patternId: detail.patternId,
-      players: detail.players.map(({ slot: _slot, ...p }) => p),
+      players: detail.players.map(({ slot: _slot, ...p }, i) => ({ ...p, ...(extra.players?.[i] ?? {}) })),
       records: detail.rolls,
       synced: true,
       startedAt: detail.createdAt,
+      topography: extra.topography,
     };
     queue.adopt(local.localId, detail.id);
     saveLocalGame(local);
     this.resume(local);
+  }
+
+  /** Starts a challenge. Signed-in players' scores are submitted when it ends. */
+  startChallenge(def: ChallengeDef, player: ClientPlayer, submit: boolean) {
+    this.begin(new ChallengeSession(def, [player], submit));
   }
 
   /** Gives up on a saved game that isn't loaded (e.g. before starting a new one). */
@@ -157,21 +182,12 @@ export class GameController {
     saveLocalGame(null);
   }
 
-  /** Gives up on the current game (it stays in history as abandoned). */
-  abandon() {
-    const l = this.local;
-    if (l && !this.match?.isOver) {
-      if (l.synced) queue.push({ type: 'abandon', localId: l.localId });
-      saveLocalGame(null);
-    }
-    this.local = null;
-  }
-
-  private begin(match: Match) {
-    this.match = match;
-    const players = match.players.map((p) => p.setup);
-    this.sim.setOil(this.match.oil);
-    this.aims = players.map((p) => ({ ...getStyle(p.styleId).defaultAim }));
+  private begin(session: BowlSession) {
+    this.session = session;
+    this.sim.setOil(session.oil);
+    this.sim.setTopography(session.topography ?? FLAT);
+    this.aims = session.players.map((p) => ({ ...getStyle(p.styleId).defaultAim }));
+    this.bagIndex = session.players.map(() => 0);
     game.lastShot.value = null;
     game.celebration.value = null;
     this.scene.setTrail(null);
@@ -182,58 +198,80 @@ export class GameController {
     game.version.value++;
   }
 
+  private get player(): ClientPlayer {
+    return this.session!.players[this.session!.currentIndex];
+  }
+
+  /** The ball the current player has selected. */
+  currentBall(): BagBall {
+    const bag = bagFor(this.player);
+    return bag[Math.min(this.bagIndex[this.session!.currentIndex] ?? 0, bag.length - 1)];
+  }
+
   private prepareBall() {
-    const m = this.match!;
-    if (m.isOver) {
+    const s = this.session!;
+    if (s.isOver) {
       game.phase.value = 'over';
       this.scene.setCamera('pins');
       this.bump();
       return;
     }
-    const player = m.currentPlayer.setup;
-    this.sim.setOil(m.oil);
+    const player = this.player;
+    this.sim.setOil(s.oil);
     this.sim.setBumpers(player.bumpers);
-    this.sim.setPins(m.placementsForNextBall());
-    this.meter.reset();
+    this.sim.setPins(s.placementsForNextBall());
+    this.meter = new TimingMeter({ fallTime: bowlerFor(player).meterFallTime });
     this.pendingThrow = null;
     this.fastForward = false;
     batch(() => {
-      game.aim.value = { ...this.aims[m.current] };
+      game.aim.value = { ...this.aims[s.currentIndex] };
+      game.bagIndex.value = this.bagIndex[s.currentIndex] ?? 0;
       game.phase.value = 'aiming';
       game.coach.value = null;
       game.meter.value = { phase: 'idle', position: 0, power: 0 };
     });
-    this.scene.setBall(player.ballId);
+    this.scene.setBall(this.currentBall().ballId);
     this.scene.setCamera('aim');
     this.refreshAim();
     this.scene.syncPins(this.sim.pinPoses());
     this.bump();
   }
 
+  /** Switches the current player's ball (strike ball, spare ball...). */
+  selectBall(index: number) {
+    if (game.phase.value !== 'aiming' || !this.session) return;
+    const bag = bagFor(this.player);
+    const i = Math.max(0, Math.min(bag.length - 1, index));
+    this.bagIndex[this.session.currentIndex] = i;
+    game.bagIndex.value = i;
+    this.scene.setBall(bag[i].ballId);
+    game.coach.value = null;
+    sound.tick(1.4);
+  }
+
   private refreshAim() {
-    const m = this.match;
-    if (!m) return;
+    const s = this.session;
+    if (!s) return;
     const a = game.aim.value;
-    const hand = m.currentPlayer.setup.hand;
+    const hand = this.player.hand;
     this.scene.holdBall(handBoardToX(a.laydownBoard, hand));
     this.scene.setAim(a.laydownBoard, a.targetBoard, hand, settings.value.showAimLine);
-    this.scene.setOil(m.oil, settings.value.showOil);
+    this.scene.setOil(s.oil, settings.value.showOil);
   }
 
   /** Settings that affect the scene changed. */
   refreshView() {
     if (game.phase.value === 'aiming') this.refreshAim();
-    else if (this.match) this.scene.setOil(this.match.oil, settings.value.showOil);
+    else if (this.session) this.scene.setOil(this.session.oil, settings.value.showOil);
   }
 
   adjustAim(patch: Partial<Aim>) {
-    if (game.phase.value !== 'aiming' || !this.match) return;
+    if (game.phase.value !== 'aiming' || !this.session) return;
     const a = { ...game.aim.value, ...patch };
-    // Laydown can be anywhere on the lane; the target must keep the ball on it at the arrows.
     a.laydownBoard = clamp(round(a.laydownBoard), 1, BOARDS);
     a.targetBoard = clamp(round(a.targetBoard), 1, BOARDS);
     a.axisRotationDeg = clamp(Math.round(a.axisRotationDeg), 0, 90);
-    this.aims[this.match.current] = a;
+    this.aims[this.session.currentIndex] = a;
     game.aim.value = a;
     game.coach.value = null;
     this.refreshAim();
@@ -243,11 +281,12 @@ export class GameController {
   /** The bowl button / space bar / tap. */
   press() {
     sound.unlock();
+    if (!this.session) return;
     const phase = game.phase.value;
     if (phase === 'aiming') {
       this.meter.click();
       game.phase.value = 'swinging';
-      this.scene.setAim(game.aim.value.laydownBoard, game.aim.value.targetBoard, this.match!.currentPlayer.setup.hand, false);
+      this.scene.setAim(game.aim.value.laydownBoard, game.aim.value.targetBoard, this.player.hand, false);
       sound.tick(1);
     } else if (phase === 'swinging') {
       const done = this.meter.click();
@@ -260,24 +299,30 @@ export class GameController {
     }
   }
 
-  private release() {
-    const m = this.match!;
-    const r = this.meter.result()!;
-    const { style } = m.currentEquipment();
-    const player = m.currentPlayer.setup;
-    const release = releaseQuality(r.releaseError, style.accuracy);
+  /** The throw the current player would make with a given power and release. */
+  private throwFor(power: number, release: ReleaseQuality | null): ThrowParams {
+    const player = this.player;
+    const b = bowlerFor(player);
+    const ball = this.currentBall();
     const a = game.aim.value;
-    const params: ThrowParams = {
+    return {
       hand: player.hand,
-      ballId: player.ballId,
+      ballId: ball.ballId,
       laydownBoard: a.laydownBoard,
       targetBoard: a.targetBoard,
-      speedMph: powerToSpeed(r.power, style.speedRange),
-      revRpm: style.revRate * release.revFactor,
+      speedMph: powerToSpeed(power, b.speedRange),
+      revRpm: b.revRate * (release?.revFactor ?? 1),
       axisRotationDeg: a.axisRotationDeg,
-      axisTiltDeg: style.axisTilt,
-      launchErrorDeg: release.launchErrorDeg,
+      axisTiltDeg: b.axisTilt,
+      launchErrorDeg: release?.launchErrorDeg ?? 0,
+      ...(ball.layout || ball.grit ? { equipment: { layout: ball.layout, grit: ball.grit } } : {}),
     };
+  }
+
+  private release() {
+    const r = this.meter.result()!;
+    const release = releaseQuality(r.releaseError, bowlerFor(this.player).accuracy);
+    const params = this.throwFor(r.power, release);
     this.pendingThrow = { params, release, power: r.power };
     this.sim.throwBall(params);
     this.accumulator = 0;
@@ -287,40 +332,22 @@ export class GameController {
   }
 
   private finishShot() {
-    const m = this.match!;
+    const s = this.session!;
     const result = this.sim.result();
-    const pinsBefore = m.pinsForNextBall().length;
-    const record = toShotRecord(result);
-    const outcome: ShotOutcome = m.recordShotRecord(record);
-    this.persist(record, result.analysis);
+    const pinsBefore = s.pinsForNextBall().length;
+    const summary = s.record(result, this.pendingThrow?.params ?? null);
     sound.stopRolling();
     const t = this.pendingThrow!;
     game.lastShot.value = { analysis: result.analysis, release: t.release, pinsDown: pinsBefore - result.standing.length, power: t.power };
     this.scene.setTrail(result.path);
-    this.scene.setOil(m.oil, settings.value.showOil);
-    const c = celebrationFor(outcome.events, outcome.streak, outcome.roll.pins);
+    this.scene.setOil(s.oil, settings.value.showOil);
+    const c = summary.celebration;
     game.celebration.value = c ? { ...c, id: ++this.celebrationId } : null;
     if (c && c.intensity > 0) sound.cheer(c.intensity);
-    if (c?.tone === 'bad' && outcome.events.includes('gutter')) sound.groan();
+    if (summary.gutter) sound.groan();
     this.resultTimer = 0;
     game.phase.value = 'result';
     this.bump();
-  }
-
-  /** Saves the ball on this device and queues it for the server. */
-  private persist(record: ReturnType<typeof toShotRecord>, analysis: ShotAnalysis) {
-    const l = this.local;
-    if (!l) return;
-    l.records.push(record);
-    if (l.synced) {
-      queue.push({
-        type: 'roll',
-        localId: l.localId,
-        body: { seq: l.records.length - 1, record, throw: this.pendingThrow?.params, analysis: { ...analysis } },
-      });
-    }
-    // A finished game lives on in the server's history; nothing left to resume.
-    saveLocalGame(this.match!.isOver ? null : l);
   }
 
   /** Read-only numbers for debugging (exposed on window with ?debug). */
@@ -384,27 +411,16 @@ export class GameController {
    * real pins aren't disturbed.
    */
   suggestLine() {
-    const m = this.match;
-    if (!m || game.phase.value !== 'aiming') return;
+    const s = this.session;
+    if (!s || game.phase.value !== 'aiming') return;
     game.coaching.value = true;
     game.coach.value = null;
     // Let the "thinking" state render before the search blocks for a moment.
     setTimeout(() => {
-      const { style } = m.currentEquipment();
-      const player = m.currentPlayer.setup;
       const a = game.aim.value;
-      const probe = new LaneSim(this.R, cloneOilGrid(m.oil));
-      const line = findPocketLine(probe, {
-        hand: player.hand,
-        ballId: player.ballId,
-        laydownBoard: a.laydownBoard,
-        targetBoard: a.targetBoard,
-        speedMph: powerToSpeed(0.7, style.speedRange),
-        revRpm: style.revRate,
-        axisRotationDeg: a.axisRotationDeg,
-        axisTiltDeg: style.axisTilt,
-        launchErrorDeg: 0,
-      });
+      const probe = new LaneSim(this.R, cloneOilGrid(s.oil));
+      probe.setTopography(s.topography);
+      const line = findPocketLine(probe, this.throwFor(0.7, null));
       probe.world.free();
       game.coaching.value = false;
       if (!line) {
@@ -415,12 +431,6 @@ export class GameController {
       this.adjustAim({ targetBoard: t });
       game.coach.value = `Aim at board ${t} with about 70% power. Breakpoint near board ${line.analysis.breakpointBoard.toFixed(0)} at ${line.analysis.breakpointFt.toFixed(0)} ft, entering at ${line.analysis.entryAngleDeg.toFixed(1)}°.`;
     }, 30);
-  }
-
-  reoil() {
-    if (!this.match) return;
-    this.match.reoil();
-    this.refreshView();
   }
 }
 

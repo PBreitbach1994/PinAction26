@@ -1,7 +1,17 @@
 import { gameStats, type Match } from '@pinaction/core';
 import { account } from '../net/account';
 
-export function Results({ match, onAgain, onMenu }: { match: Match; onAgain: () => void; onMenu: () => void }) {
+export function Results({
+  match,
+  onAgain,
+  onMenu,
+  againLabel = 'Bowl again',
+}: {
+  match: Match;
+  onAgain: () => void;
+  onMenu: () => void;
+  againLabel?: string;
+}) {
   const rows = match.players.map((p) => ({ name: p.setup.name, ...gameStats(p.game) })).sort((a, b) => b.score - a.score);
   const multi = rows.length > 1;
   return (
@@ -40,7 +50,7 @@ export function Results({ match, onAgain, onMenu }: { match: Match; onAgain: () 
         <div class="setup-actions">
           <button onClick={onMenu}>Menu</button>
           <button class="primary big" onClick={onAgain}>
-            Bowl again
+            {againLabel}
           </button>
         </div>
       </div>

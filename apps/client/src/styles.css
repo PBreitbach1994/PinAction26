@@ -973,3 +973,249 @@ button.danger {
   color: var(--bad);
   border-color: rgba(248, 113, 113, 0.4);
 }
+
+/* Ball picker in the aim panel. */
+.ball-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+}
+.ball-picker button {
+  font-size: 0.75rem;
+  padding: 0.3em 0.55em;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.ball-dot {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+.challenge-board .frame {
+  width: 2.4rem;
+}
+
+/* Ball wall. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.ball-grid {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.5rem;
+}
+.ball-card {
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-border);
+}
+.ball-card.open {
+  grid-column: 1 / -1;
+  border-color: var(--cyan);
+}
+.ball-card-head {
+  width: 100%;
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  text-align: left;
+  background: none;
+  border: none;
+}
+.ball-swatch {
+  flex: none;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 50%;
+  box-shadow: inset -4px -6px 10px rgba(0, 0, 0, 0.4);
+}
+.ball-card-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.ball-brand {
+  font-size: 0.72rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.ball-name {
+  font-weight: 800;
+}
+.ball-price {
+  font-weight: 800;
+  color: var(--gold);
+}
+.ball-card-body {
+  padding: 0 0.8rem 0.8rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.spec-table {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 0.8rem;
+  margin: 0;
+  font-size: 0.88rem;
+}
+.spec-table dt {
+  color: var(--muted);
+}
+.spec-table dd {
+  margin: 0;
+}
+.layout-picker {
+  display: grid;
+  gap: 0.3rem;
+}
+.layout-numbers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+.layout-numbers label {
+  flex-direction: column;
+  align-items: stretch;
+  font-size: 0.82rem;
+}
+
+/* Challenges. */
+.challenge-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.challenge-card {
+  padding: 0.8rem;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-border);
+}
+.challenge-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.challenge-best {
+  text-align: right;
+}
+.challenge-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.leaderboard {
+  margin: 0.6rem 0 0;
+  padding-left: 1.4rem;
+}
+.leaderboard li {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.15rem 0;
+}
+
+/* Bag editor. */
+.bag {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.2);
+}
+.bag-title {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.bag-ball-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.bag-ball-name {
+  flex: 1;
+  font-weight: 700;
+}
+.bag-ball-edit {
+  padding: 0.4rem 0 0.4rem 1.3rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+/* Career. */
+.career-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.money {
+  font-size: 1.8rem;
+  font-weight: 900;
+  color: var(--gold);
+}
+.xp-bar,
+.attr-bar {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.xp-bar div,
+.attr-bar div {
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--pink));
+}
+.tabs {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.attributes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.6rem;
+}
+.attribute {
+  padding: 0.7rem;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-border);
+  display: grid;
+  gap: 0.35rem;
+}
+.attribute-head {
+  display: flex;
+  justify-content: space-between;
+}
+.active-event {
+  padding: 0.8rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--gold);
+  background: rgba(249, 200, 14, 0.06);
+}
+.leaderboard.standings {
+  padding-left: 0;
+}
+.standings li {
+  display: grid;
+  grid-template-columns: 1fr auto 3rem;
+  gap: 0.6rem;
+}
+.standings li.me {
+  color: var(--cyan);
+  font-weight: 700;
+}
+.owned-ball {
+  flex-direction: column;
+  align-items: stretch;
+}

@@ -1,11 +1,14 @@
-import { getStyle, type Match } from '@pinaction/core';
+import { getBall, getStyle } from '@pinaction/core';
 import type { GameController } from '../game/controller';
 import { game } from '../game/controller';
+import { bagFor } from '../game/session';
 
-/** Laydown, target and hook controls. Buttons move left/right on screen whatever the hand. */
-export function AimPanel({ ctl, match }: { ctl: GameController; match: Match }) {
+/** Laydown, target, hook and ball controls. Buttons move left/right on screen whatever the hand. */
+export function AimPanel({ ctl }: { ctl: GameController }) {
   const a = game.aim.value;
-  const player = match.currentPlayer.setup;
+  const session = ctl.session!;
+  const player = session.players[session.currentIndex];
+  const bag = bagFor(player);
   // Boards count from the bowler's hand side: for a right-hander moving left means a higher board.
   const left = player.hand === 'right' ? 1 : -1;
   const disabled = game.phase.value !== 'aiming';
@@ -47,6 +50,22 @@ export function AimPanel({ ctl, match }: { ctl: GameController; match: Match }) 
           </button>
         </Row>
       </div>
+      {bag.length > 1 && (
+        <div class="ball-picker" role="group" aria-label="Ball">
+          {bag.map((b, i) => (
+            <button
+              key={i}
+              class={i === game.bagIndex.value ? 'on' : ''}
+              disabled={disabled}
+              onClick={() => ctl.selectBall(i)}
+              title={`${getBall(b.ballId).brand} ${getBall(b.ballId).name}`}
+            >
+              <span class="ball-dot" style={{ background: getBall(b.ballId).colors[0] }} />
+              {getBall(b.ballId).name}
+            </button>
+          ))}
+        </div>
+      )}
       {game.coach.value && <p class="coach-tip">{game.coach.value}</p>}
     </div>
   );

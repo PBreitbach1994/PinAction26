@@ -1,6 +1,19 @@
 import { signal } from '@preact/signals';
 
-export type Screen = 'loading' | 'menu' | 'setup' | 'game' | 'settings' | 'help' | 'profile' | 'history' | 'admin' | 'error';
+export type Screen =
+  | 'loading'
+  | 'menu'
+  | 'setup'
+  | 'game'
+  | 'settings'
+  | 'help'
+  | 'profile'
+  | 'history'
+  | 'admin'
+  | 'balls'
+  | 'career'
+  | 'challenges'
+  | 'error';
 
 export const screen = signal<Screen>('loading');
 /** Where the settings / help screens go back to. */

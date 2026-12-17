@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { account } from '../net/account';
-import { api, parseEmails, type Member } from '../net/api';
+import { api, parseEmails, type CloudflareStatus, type Member } from '../net/api';
 import { navigate } from './nav';
 
 /** Admins: who may play, and who else can manage the list. */
@@ -8,6 +8,7 @@ export function Admin() {
   const a = account.value;
   const [members, setMembers] = useState<Member[] | null>(null);
   const [playerList, setPlayerList] = useState(true);
+  const [cloudflare, setCloudflare] = useState<CloudflareStatus | null>(null);
   const [text, setText] = useState('');
   const [asAdmin, setAsAdmin] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
@@ -18,6 +19,7 @@ export function Admin() {
       (r) => {
         setMembers(r.members);
         setPlayerList(r.playerList);
+        setCloudflare(r.cloudflare);
       },
       (e: Error) => setMessage({ text: e.message, bad: true }),
     );
@@ -85,6 +87,8 @@ export function Admin() {
         {message && <p class={message.bad ? 'error' : 'ok'}>{message.text}</p>}
       </section>
 
+      {cloudflare && <CloudflarePanel status={cloudflare} onRun={run} />}
+
       <section>
         <h3>On the list ({members?.length ?? '…'})</h3>
         {members && members.length > 8 && (
@@ -101,6 +105,7 @@ export function Admin() {
                   {m.displayName ? `${m.displayName} · ${m.games} game${m.games === 1 ? '' : 's'}` : 'Hasn’t signed in yet'}
                   {m.lastSeenAt && ` · last seen ${new Date(m.lastSeenAt).toLocaleDateString()}`}
                   {m.fromConfig && ' · set in server config'}
+                  {cloudflare?.enabled && cloudflare.missing?.includes(m.email) && ' · not in Cloudflare yet'}
                 </div>
               </div>
               {!m.fromConfig && (
@@ -129,5 +134,45 @@ export function Admin() {
       </section>
       <button onClick={() => navigate('menu')}>Back</button>
     </div>
+  );
+}
+
+function CloudflarePanel({ status, onRun }: { status: CloudflareStatus; onRun: (fn: () => Promise<string>) => void }) {
+  if (!status.enabled)
+    return (
+      <section>
+        <h3>Cloudflare</h3>
+        <p class="muted small">
+          Cloudflare sync is off, so people you add here must also be allowed in your Cloudflare Access policy. To have this list update
+          Cloudflare automatically, run <code>cloudflare-sync-ct.sh</code> on the Proxmox host (see docs/DEPLOYMENT.md).
+        </p>
+      </section>
+    );
+  return (
+    <section>
+      <h3>Cloudflare</h3>
+      <p class="small">
+        {status.lastError ? (
+          <span class="error">Last sync failed: {status.lastError}</span>
+        ) : (
+          <span class="ok">In sync with your Cloudflare Access list.</span>
+        )}{' '}
+        {status.lastSyncAt && <span class="muted">Checked {new Date(status.lastSyncAt).toLocaleTimeString()}.</span>}
+        {!!status.pending && (
+          <span>
+            {' '}
+            {status.pending} change{status.pending === 1 ? '' : 's'} waiting to send.
+          </span>
+        )}
+      </p>
+      <div class="challenge-actions">
+        <button onClick={() => onRun(async () => (await api.cloudflareSync(), 'Synced with Cloudflare.'))}>Sync now</button>
+        {!!status.extra?.length && (
+          <button onClick={() => onRun(async () => `Imported ${(await api.cloudflareImport()).added} from Cloudflare.`)}>
+            Import {status.extra.length} from Cloudflare
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

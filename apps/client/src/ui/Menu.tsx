@@ -4,10 +4,8 @@ import { AccountBar } from './AccountBar';
 import { navigate } from './nav';
 
 const COMING = [
-  { icon: '🏆', title: 'Career', text: 'Start in a local league and work your way up to the pro tour.' },
   { icon: '🌐', title: 'Online', text: 'Live head-to-head matches, or bowl now and compare scores later.' },
   { icon: '📅', title: 'Leagues & tournaments', text: 'Weekly league nights with handicaps, plus bracket tournaments.' },
-  { icon: '🎳', title: 'Pro shop', text: "Today's real bowling balls, drilling layouts, and more oil patterns." },
 ];
 
 export function Menu({ onResume }: { onResume: () => void }) {
@@ -35,6 +33,13 @@ export function Menu({ onResume }: { onResume: () => void }) {
             {saved ? 'New game' : 'Play'}
           </button>
         )}
+        {!locked && (
+          <div class="menu-row">
+            <button onClick={() => navigate('career')}>🏆 Career</button>
+            <button onClick={() => navigate('challenges')}>🎯 Challenges</button>
+          </div>
+        )}
+        <button onClick={() => navigate('balls')}>🎳 Ball wall</button>
         {signedIn && (
           <div class="menu-row">
             <button onClick={() => navigate('profile')}>My stats</button>

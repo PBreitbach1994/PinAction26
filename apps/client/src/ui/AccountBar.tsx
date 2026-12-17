@@ -25,10 +25,10 @@ export function AccountBar() {
 }
 
 /** Small in-game indicator for uploads. */
-export function SaveChip() {
+export function SaveChip({ show = true }: { show?: boolean }) {
   const a = account.value;
   const s = saving.value;
-  if (a.status !== 'signed-in') return null;
+  if (!show || a.status !== 'signed-in') return null;
   if (s.pending && s.error)
     return (
       <span class="save-chip warn" title={s.error}>

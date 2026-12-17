@@ -7,6 +7,7 @@ import { Meter } from './Meter';
 import { navigate } from './nav';
 import { Results } from './Results';
 import { Scoreboard } from './Scoreboard';
+import { ChallengeBoard, ChallengeResults } from './ChallengeBoard';
 import { ShotInfo } from './ShotInfo';
 
 const PROMPTS: Record<string, string> = {
@@ -17,19 +18,20 @@ const PROMPTS: Record<string, string> = {
   over: '',
 };
 
-export function Hud({ ctl, onAgain }: { ctl: GameController; onAgain: () => void }) {
+export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain: () => void; againLabel: string }) {
   // Reading the version subscribes this component to match changes.
   const version = game.version.value;
+  const session = ctl.session;
+  if (!session) return null;
   const match = ctl.match;
-  if (!match) return null;
   const phase = game.phase.value;
   const s = settings.value;
   return (
     <div class="hud" data-version={version}>
       <div class="hud-top">
-        <Scoreboard match={match} />
+        {match ? <Scoreboard match={match} /> : <ChallengeBoard />}
         <div class="hud-buttons">
-          <SaveChip />
+          <SaveChip show={!!match} />
           <button onClick={() => updateSettings({ sound: !s.sound })} aria-label={s.sound ? 'Mute' : 'Unmute'} title="Sound (M)">
             {s.sound ? '🔊' : '🔇'}
           </button>
@@ -44,7 +46,7 @@ export function Hud({ ctl, onAgain }: { ctl: GameController; onAgain: () => void
           </button>
         </div>
       </div>
-      {(phase === 'aiming' || phase === 'swinging') && <AimPanel ctl={ctl} match={match} />}
+      {(phase === 'aiming' || phase === 'swinging') && <AimPanel ctl={ctl} />}
       <ShotInfo />
       <Celebration />
       {phase !== 'over' && (
@@ -56,7 +58,8 @@ export function Hud({ ctl, onAgain }: { ctl: GameController; onAgain: () => void
           <div class="prompt">{PROMPTS[phase]}</div>
         </div>
       )}
-      {phase === 'over' && <Results match={match} onAgain={onAgain} onMenu={() => navigate('menu')} />}
+      {phase === 'over' && match && <Results match={match} onAgain={onAgain} againLabel={againLabel} onMenu={() => navigate('menu')} />}
+      {phase === 'over' && !match && <ChallengeResults onAgain={onAgain} onMenu={() => navigate('challenges')} />}
     </div>
   );
 }

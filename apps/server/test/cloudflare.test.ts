@@ -13,7 +13,7 @@ function fakeCloudflare(initial: string[] = []) {
   const items = new Set(initial);
   const calls: { method: string; url: string; body?: unknown; auth?: string }[] = [];
   let down = false;
-  const fetch = (async (url: string, init: RequestInit = {}) => {
+  const fakeFetch = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, url, body, auth: (init.headers as Record<string, string>).authorization });
@@ -30,8 +30,8 @@ function fakeCloudflare(initial: string[] = []) {
     for (const a of body.append) items.add(a.value);
     for (const r of body.remove) items.delete(r);
     return json(200, { success: true, result: {} });
-  }) as typeof fetch;
-  return { fetch, items, calls, setDown: (v: boolean) => (down = v) };
+  }) as typeof globalThis.fetch;
+  return { fetch: fakeFetch, items, calls, setDown: (v: boolean) => (down = v) };
 }
 
 const ADMIN = 'boss@example.com';

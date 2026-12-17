@@ -1,4 +1,5 @@
-import type { PlayerSetup, ShotRecord } from '@pinaction/core';
+import type { LaneTopography, ShotRecord } from '@pinaction/core';
+import type { ClientPlayer } from '../game/session';
 
 /**
  * The game in progress, saved on this device after every ball, so a reload
@@ -7,11 +8,13 @@ import type { PlayerSetup, ShotRecord } from '@pinaction/core';
 export interface LocalGame {
   localId: string;
   patternId: string;
-  players: (PlayerSetup & { isMe?: boolean })[];
+  players: ClientPlayer[];
   records: ShotRecord[];
   /** Whether it is also being saved to the server. */
   synced: boolean;
   startedAt: string;
+  /** The lane's tilt and crown (absent = flat). */
+  topography?: LaneTopography;
 }
 
 const KEY = 'pinaction26.currentGame.v1';

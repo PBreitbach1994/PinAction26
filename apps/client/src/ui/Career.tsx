@@ -1,0 +1,412 @@
+import { useEffect, useState } from 'preact/hooks';
+import {
+  ATTRIBUTE_INFO,
+  ATTRIBUTE_MAX,
+  ATTRIBUTES,
+  BOWLER_STYLES,
+  EVENTS,
+  getBall,
+  getEvent,
+  getOilPattern,
+  TIERS,
+  xpForLevel,
+  type Attribute,
+  type Layout,
+} from '@pinaction/core';
+import { account } from '../net/account';
+import { api, type Career as CareerData, type OwnedBall } from '../net/api';
+import { BallWall } from './BallWall';
+import { GritPicker, LayoutPicker } from './Equipment';
+import { navigate } from './nav';
+
+type Tab = 'overview' | 'events' | 'bag' | 'shop';
+
+/** Career hub. `onBowl` starts or continues the event game with the given server id. */
+export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData) => void }) {
+  const a = account.value;
+  const [career, setCareer] = useState<CareerData | null | undefined>(undefined);
+  const [tab, setTab] = useState<Tab>('overview');
+  const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
+
+  useEffect(() => {
+    if (a.status === 'signed-in') api.career().then(setCareer, (e: Error) => setMessage({ text: e.message, bad: true }));
+  }, [a.status]);
+
+  if (a.status !== 'signed-in')
+    return (
+      <div class="screen career">
+        <h2>Career</h2>
+        <p class="muted">Sign in to start a career: your bowler, money and equipment are saved on the server.</p>
+        <button onClick={() => navigate('menu')}>Back</button>
+      </div>
+    );
+
+  /** Runs a career action and shows the updated career (or the error). */
+  const act = async (fn: () => Promise<CareerData>, done?: string) => {
+    try {
+      setCareer(await fn());
+      setMessage(done ? { text: done } : null);
+    } catch (e) {
+      setMessage({ text: (e as Error).message, bad: true });
+    }
+  };
+
+  if (career === undefined)
+    return <div class="screen career">{message ? <p class="error">{message.text}</p> : <p class="muted">Loading…</p>}</div>;
+  if (career === null) return <StartCareer onStart={(style, hand) => act(() => api.startCareer(style, hand))} />;
+
+  if (tab === 'shop')
+    return (
+      <BallWall
+        title="Pro shop"
+        note={`You have $${career.state.money}. New balls come drilled with the benchmark layout; change it in your bag.`}
+        action={{
+          label: (b) => `Buy for $${b.price ?? 0}`,
+          disabled: (b) =>
+            career.arsenal.length >= 8 ? 'Your bag is full (8)' : (b.price ?? 0) > career.state.money ? `Needs $${b.price}` : null,
+          // After buying, show the bag with the new ball (and the confirmation).
+          run: (b) =>
+            void act(() => api.buyBall(b.id, { pinToPapIn: 4.5, drillAngleDeg: 50 }), `Bought the ${b.name}.`).then(() => setTab('bag')),
+        }}
+        onClose={() => setTab('bag')}
+      />
+    );
+
+  const s = career.state;
+  const startGame = async () => {
+    try {
+      const id = career.entry?.gameInProgress ?? (await api.startEventGame());
+      onBowl(id, career);
+    } catch (e) {
+      setMessage({ text: (e as Error).message, bad: true });
+    }
+  };
+
+  return (
+    <div class="screen career">
+      <div class="career-head">
+        <div>
+          <h2>{a.user.displayName}</h2>
+          <div class="muted">
+            Level {s.level} {BOWLER_STYLES.find((x) => x.id === s.styleId)?.name} · {s.hand}-handed · {TIERS[s.bestTier]}
+          </div>
+        </div>
+        <div class="money">${s.money}</div>
+      </div>
+      <div class="xp-bar" title={`${s.xp} / ${xpForLevel(s.level)} XP`}>
+        <div style={{ width: `${Math.min(100, (s.xp / xpForLevel(s.level)) * 100)}%` }} />
+      </div>
+      <div class="tabs" role="tablist">
+        {(['overview', 'events', 'bag'] as Tab[]).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} class={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
+            {{ overview: 'Bowler', events: 'Events', bag: 'Bag & pro shop', shop: '' }[t]}
+          </button>
+        ))}
+      </div>
+      {message && <p class={message.bad ? 'error' : 'ok'}>{message.text}</p>}
+
+      {career.entry && (
+        <ActiveEvent
+          career={career}
+          onBowl={startGame}
+          onWithdraw={() => window.confirm('Withdraw? You lose the entry fee.') && act(() => api.withdraw())}
+        />
+      )}
+
+      {tab === 'overview' && <Overview career={career} onSpend={(pts) => act(() => api.spendPoints(pts))} />}
+      {tab === 'events' && (
+        <Events career={career} onEnter={(id) => act(() => api.enterEvent(id), 'Entered! Bowl your first game when you are ready.')} />
+      )}
+      {tab === 'bag' && (
+        <Bag
+          career={career}
+          onShop={() => setTab('shop')}
+          onRedrill={(b, layout) => act(() => api.redrill(b.id, layout), 'Redrilled.')}
+          onResurface={(b, grit) => act(() => api.resurface(b.id, grit), 'Resurfaced.')}
+          onSell={(b) => window.confirm(`Sell the ${getBall(b.ballId).name}?`) && act(() => api.sellBall(b.id), 'Sold.')}
+        />
+      )}
+      <button onClick={() => navigate('menu')}>Back</button>
+    </div>
+  );
+}
+
+function StartCareer({ onStart }: { onStart: (styleId: string, hand: 'right' | 'left') => void }) {
+  const [style, setStyle] = useState('tweener');
+  const [hand, setHand] = useState<'right' | 'left'>('right');
+  return (
+    <div class="screen career">
+      <h2>Start your career</h2>
+      <p class="muted">
+        Begin on league night and work up to the PinAction Pro Tour. Games earn experience that makes your bowler better, and prize money
+        buys better equipment.
+      </p>
+      <label>
+        Style
+        <select value={style} onChange={(e) => setStyle(e.currentTarget.value)}>
+          {BOWLER_STYLES.map((s) => (
+            <option value={s.id} key={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p class="muted small">{BOWLER_STYLES.find((s) => s.id === style)?.description}</p>
+      <div class="toggle-group" role="group" aria-label="Hand">
+        {(['right', 'left'] as const).map((h) => (
+          <button class={hand === h ? 'on' : ''} onClick={() => setHand(h)} key={h}>
+            {h === 'right' ? 'Right-handed' : 'Left-handed'}
+          </button>
+        ))}
+      </div>
+      <div class="setup-actions">
+        <button onClick={() => navigate('menu')}>Back</button>
+        <button class="primary big" onClick={() => onStart(style, hand)}>
+          Start career
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Overview({ career, onSpend }: { career: CareerData; onSpend: (pts: Partial<Record<Attribute, number>>) => void }) {
+  const s = career.state;
+  const [plan, setPlan] = useState<Partial<Record<Attribute, number>>>({});
+  const planned = Object.values(plan).reduce((x, y) => x + (y ?? 0), 0);
+  const left = s.unspentPoints - planned;
+  return (
+    <section>
+      <h3>Attributes</h3>
+      {s.unspentPoints > 0 && (
+        <p class="ok">
+          {left} point{left === 1 ? '' : 's'} to spend.
+        </p>
+      )}
+      <div class="attributes">
+        {ATTRIBUTES.map((k) => {
+          const value = s.attributes[k] + (plan[k] ?? 0);
+          return (
+            <div class="attribute" key={k}>
+              <div class="attribute-head">
+                <b>{ATTRIBUTE_INFO[k].name}</b>
+                <span>{value}</span>
+              </div>
+              <div class="attr-bar">
+                <div style={{ width: `${value}%` }} />
+              </div>
+              <div class="muted small">{ATTRIBUTE_INFO[k].description}</div>
+              {s.unspentPoints > 0 && (
+                <div class="aim-buttons">
+                  <button disabled={!plan[k]} onClick={() => setPlan({ ...plan, [k]: (plan[k] ?? 0) - 1 })} aria-label={`Less ${k}`}>
+                    −
+                  </button>
+                  <button
+                    disabled={left <= 0 || value >= ATTRIBUTE_MAX}
+                    onClick={() => setPlan({ ...plan, [k]: (plan[k] ?? 0) + 1 })}
+                    aria-label={`More ${k}`}
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {planned > 0 && (
+        <button
+          class="primary"
+          onClick={() => {
+            onSpend(plan);
+            setPlan({});
+          }}
+        >
+          Spend {planned} point{planned === 1 ? '' : 's'}
+        </button>
+      )}
+      <h3>Record</h3>
+      <div class="stat-grid">
+        <div class="stat">
+          <div class="stat-value">{s.eventsPlayed}</div>
+          <div class="stat-label">Events</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value">{s.eventsWon}</div>
+          <div class="stat-label">Wins</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value">{career.bowler.revRate}</div>
+          <div class="stat-label">Rev rate</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value">{career.bowler.speedRange[1].toFixed(1)}</div>
+          <div class="stat-label">Top speed (mph)</div>
+        </div>
+      </div>
+      {career.recent.length > 0 && (
+        <>
+          <h3>Recent events</h3>
+          <ul class="game-list">
+            {career.recent.map((r, i) => (
+              <li key={i} class="member">
+                <span>{getEvent(r.eventId)?.name}</span>
+                <span>
+                  {ordinal(r.place ?? 0)} · ${r.prize ?? 0} · {r.xp} XP
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Events({ career, onEnter }: { career: CareerData; onEnter: (id: string) => void }) {
+  return (
+    <section>
+      {TIERS.map((tier, t) => (
+        <div key={tier}>
+          <h3>{tier}</h3>
+          <ul class="challenge-list">
+            {EVENTS.filter((e) => e.tier === t).map((ev) => {
+              const blocked = career.events.find((e) => e.id === ev.id)?.blockedBy ?? null;
+              return (
+                <li class="challenge-card" key={ev.id}>
+                  <div class="challenge-head">
+                    <div>
+                      <div class="ball-name">{ev.name}</div>
+                      <div class="muted small">
+                        {ev.games} game{ev.games > 1 ? 's' : ''} · {getOilPattern(ev.patternId).name} · {ev.field + 1} bowlers
+                      </div>
+                    </div>
+                    <div class="challenge-best">
+                      <div class="ball-price">${ev.prizes[0]}</div>
+                      <div class="muted small">to the winner</div>
+                    </div>
+                  </div>
+                  <p class="small">{ev.description}</p>
+                  <button class="primary" disabled={!!blocked || !!career.entry} onClick={() => onEnter(ev.id)}>
+                    {career.entry
+                      ? 'Finish your current event first'
+                      : (blocked ?? `Enter${ev.entryFee ? ` ($${ev.entryFee})` : ' (free)'}`)}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function ActiveEvent({ career, onBowl, onWithdraw }: { career: CareerData; onBowl: () => void; onWithdraw: () => void }) {
+  const e = career.entry!;
+  const ev = getEvent(e.eventId)!;
+  const place = e.standings.findIndex((r) => r.isPlayer) + 1;
+  return (
+    <section class="active-event">
+      <h3>
+        {ev.name}: game {Math.min(e.gamesBowled + 1, ev.games)} of {ev.games}
+      </h3>
+      {e.gamesBowled > 0 && (
+        <p>
+          You are <b>{ordinal(place)}</b> of {e.standings.length} after {e.gamesBowled} game{e.gamesBowled > 1 ? 's' : ''}.
+        </p>
+      )}
+      <ol class="leaderboard standings">
+        {e.standings.slice(0, 8).map((r, i) => (
+          <li key={i} class={r.isPlayer ? 'me' : ''}>
+            <span>
+              {i + 1}. {r.name}
+            </span>
+            <span class="muted small">{r.games.join(' · ')}</span>
+            <b>{r.total}</b>
+          </li>
+        ))}
+      </ol>
+      <div class="challenge-actions">
+        <button class="primary big" onClick={onBowl}>
+          {e.gameInProgress ? 'Continue game' : `Bowl game ${e.gamesBowled + 1}`}
+        </button>
+        <button class="danger" onClick={onWithdraw}>
+          Withdraw
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Bag({
+  career,
+  onShop,
+  onRedrill,
+  onResurface,
+  onSell,
+}: {
+  career: CareerData;
+  onShop: () => void;
+  onRedrill: (b: OwnedBall, l: Layout) => void;
+  onResurface: (b: OwnedBall, grit: number) => void;
+  onSell: (b: OwnedBall) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [layout, setLayout] = useState<Layout | null>(null);
+  const [grit, setGrit] = useState<number | null>(null);
+  return (
+    <section>
+      <h3>Your bag ({career.arsenal.length}/8)</h3>
+      <p class="muted small">You can switch between these during an event. The first is your starting ball.</p>
+      <ul class="game-list">
+        {career.arsenal.map((b) => {
+          const spec = getBall(b.ballId);
+          const isOpen = open === b.id;
+          return (
+            <li key={b.id} class="member owned-ball">
+              <div class="bag-ball-row">
+                <span class="ball-dot" style={{ background: spec.colors[0] }} />
+                <span class="bag-ball-name">
+                  {spec.brand} {spec.name}
+                </span>
+                <span class="muted small">
+                  {b.layout.drillAngleDeg}° x {b.layout.pinToPapIn}" · {b.grit} grit
+                </span>
+                <button
+                  class="link"
+                  onClick={() => {
+                    setOpen(isOpen ? null : b.id);
+                    setLayout(b.layout);
+                    setGrit(b.grit);
+                  }}
+                >
+                  {isOpen ? 'Close' : 'Pro shop work'}
+                </button>
+              </div>
+              {isOpen && layout && grit && (
+                <div class="bag-ball-edit">
+                  <LayoutPicker value={layout} onChange={setLayout} />
+                  <button onClick={() => onRedrill(b, layout)}>Redrill ($40)</button>
+                  <GritPicker value={grit} onChange={setGrit} />
+                  <button onClick={() => onResurface(b, grit)}>Resurface ($15)</button>
+                  <button class="danger" onClick={() => onSell(b)}>
+                    Sell (${Math.floor((spec.price ?? 0) / 3)})
+                  </button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <button class="primary" onClick={onShop}>
+        Visit the pro shop
+      </button>
+    </section>
+  );
+}
+
+function ordinal(n: number): string {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}

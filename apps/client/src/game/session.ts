@@ -1,0 +1,209 @@
+import { signal } from '@preact/signals';
+import {
+  challengePlacements,
+  challengeRack,
+  cloneOilGrid,
+  createOilGrid,
+  FLAT,
+  getOilPattern,
+  getStyle,
+  Match,
+  maxChallengeScore,
+  scoreChallenge,
+  toShotRecord,
+  type BowlerStyle,
+  type ChallengeDef,
+  type Layout,
+  type LaneTopography,
+  type OilGrid,
+  type PinPlacement,
+  type PlayerSetup,
+  type ShotAnalysis,
+  type ShotResult,
+  type ThrowParams,
+} from '@pinaction/core';
+import { queue } from '../net/account';
+import { api } from '../net/api';
+import { saveLocalGame, type LocalGame } from '../net/localGame';
+import { celebrationFor, type Celebration } from './celebrations';
+
+/** One ball in a bowler's bag: which ball, and how it is drilled and surfaced. */
+export interface BagBall {
+  ballId: string;
+  layout?: Layout;
+  grit?: number;
+}
+
+/** Physical game numbers that differ from the bowling style (career attributes). */
+export type BowlerOverride = Pick<BowlerStyle, 'revRate' | 'speedRange' | 'accuracy' | 'axisTilt'> & { meterFallTime?: number };
+
+/** A bowler as the client knows them. */
+export type ClientPlayer = PlayerSetup & {
+  /** This is the signed-in user (their stats count). */
+  isMe?: boolean;
+  /** Up to a few balls to switch between (strike ball, spare ball...). Defaults to [ballId]. */
+  bag?: BagBall[];
+  /** Career bowlers' attributes change their physical game. */
+  bowler?: BowlerOverride;
+};
+
+/** The physical numbers to throw with for a player. */
+export function bowlerFor(p: ClientPlayer): BowlerOverride & { meterFallTime: number } {
+  const s = getStyle(p.styleId);
+  const o = p.bowler;
+  return {
+    revRate: o?.revRate ?? s.revRate,
+    speedRange: o?.speedRange ?? s.speedRange,
+    accuracy: o?.accuracy ?? s.accuracy,
+    axisTilt: o?.axisTilt ?? s.axisTilt,
+    meterFallTime: o?.meterFallTime ?? 1,
+  };
+}
+
+export function bagFor(p: ClientPlayer): BagBall[] {
+  return p.bag?.length ? p.bag : [{ ballId: p.ballId }];
+}
+
+export interface ShotSummary {
+  celebration: Celebration | null;
+  gutter: boolean;
+}
+
+/**
+ * What is being bowled: a game (frames, turns) or a challenge (a set of
+ * drills). The controller does the physics and asks the session what to rack
+ * and what a result means.
+ */
+export interface BowlSession {
+  readonly kind: 'match' | 'challenge';
+  readonly players: ClientPlayer[];
+  readonly currentIndex: number;
+  readonly oil: OilGrid;
+  readonly topography: LaneTopography;
+  readonly isOver: boolean;
+  placementsForNextBall(): PinPlacement[];
+  pinsForNextBall(): number[];
+  record(result: ShotResult, thrown: ThrowParams | null): ShotSummary;
+}
+
+/** A game: frames, turns, saving on this device and uploading. */
+export class MatchSession implements BowlSession {
+  readonly kind = 'match';
+  readonly topography: LaneTopography;
+
+  constructor(
+    readonly match: Match,
+    readonly players: ClientPlayer[],
+    readonly local: LocalGame | null,
+    topography: LaneTopography = FLAT,
+  ) {
+    this.topography = topography;
+  }
+
+  get currentIndex() {
+    return this.match.current;
+  }
+  get oil() {
+    return this.match.oil;
+  }
+  get isOver() {
+    return this.match.isOver;
+  }
+  placementsForNextBall() {
+    return this.match.placementsForNextBall();
+  }
+  pinsForNextBall() {
+    return this.match.pinsForNextBall();
+  }
+
+  record(result: ShotResult, thrown: ThrowParams | null): ShotSummary {
+    const record = toShotRecord(result);
+    const outcome = this.match.recordShotRecord(record);
+    this.persist(record, result.analysis, thrown);
+    return { celebration: celebrationFor(outcome.events, outcome.streak, outcome.roll.pins), gutter: outcome.events.includes('gutter') };
+  }
+
+  /** Saves the ball on this device and queues it for the server. */
+  private persist(record: ReturnType<typeof toShotRecord>, analysis: ShotAnalysis, thrown: ThrowParams | null) {
+    const l = this.local;
+    if (!l) return;
+    l.records.push(record);
+    if (l.synced) {
+      queue.push({
+        type: 'roll',
+        localId: l.localId,
+        body: { seq: l.records.length - 1, record, throw: thrown ?? undefined, analysis: { ...analysis } },
+      });
+    }
+    // A finished game lives on in the server's history; nothing left to resume.
+    saveLocalGame(this.match.isOver ? null : l);
+  }
+}
+
+export interface ChallengeResult {
+  score: number;
+  max: number;
+  /** Server response, when signed in. */
+  saved?: { newBest: boolean; previousBest: number | null };
+  error?: string;
+}
+
+/** Shown on the challenge HUD and results. */
+export const challengeState = signal<{ def: ChallengeDef; ball: number; perBall: number[]; result: ChallengeResult | null } | null>(null);
+
+/** A challenge: a fixed number of balls at set racks, scored on the server. */
+export class ChallengeSession implements BowlSession {
+  readonly kind = 'challenge';
+  readonly topography = FLAT;
+  readonly oil: OilGrid;
+  private standing: number[][] = [];
+
+  constructor(
+    readonly def: ChallengeDef,
+    readonly players: ClientPlayer[],
+    private submit: boolean,
+  ) {
+    this.oil = cloneOilGrid(createOilGrid(getOilPattern(def.patternId)));
+    challengeState.value = { def, ball: 0, perBall: [], result: null };
+  }
+
+  get currentIndex() {
+    return 0;
+  }
+  get isOver() {
+    return this.standing.length >= this.def.balls;
+  }
+  placementsForNextBall() {
+    return challengePlacements(this.def, this.standing.length);
+  }
+  pinsForNextBall() {
+    return challengeRack(this.def, this.standing.length);
+  }
+
+  record(result: ShotResult): ShotSummary {
+    this.standing.push([...result.standing]);
+    const { perBall, total } = scoreChallenge(this.def, this.standing);
+    const pts = perBall[perBall.length - 1];
+    const result_: ChallengeResult | null = this.isOver ? { score: total, max: maxChallengeScore(this.def) } : null;
+    challengeState.value = { def: this.def, ball: this.standing.length, perBall, result: result_ };
+    if (this.isOver && this.submit) void this.send(total);
+    const celebration: Celebration | null = pts
+      ? {
+          title: this.def.kind === 'strikes' ? (pts > 1 ? 'STREAK!' : 'STRIKE!') : this.def.kind === 'exact' ? 'BULLSEYE!' : 'CONVERTED!',
+          tone: 'good',
+          intensity: 0.4,
+        }
+      : { title: 'MISSED', tone: 'bad', intensity: 0 };
+    return { celebration, gutter: result.analysis.gutter };
+  }
+
+  private async send(total: number) {
+    const max = maxChallengeScore(this.def);
+    try {
+      const saved = await api.challengeAttempt(this.def.id, this.standing);
+      challengeState.value = { ...challengeState.value!, result: { score: saved.score, max, saved } };
+    } catch (err) {
+      challengeState.value = { ...challengeState.value!, result: { score: total, max, error: (err as Error).message } };
+    }
+  }
+}

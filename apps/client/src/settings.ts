@@ -1,8 +1,9 @@
 import { signal, effect } from '@preact/signals';
 import type { PlayerSetup } from '@pinaction/core';
+import type { BagBall } from './game/session';
 
 /** A bowler in game setup; isMe marks the signed-in user. */
-export type SetupPlayer = PlayerSetup & { isMe?: boolean };
+export type SetupPlayer = PlayerSetup & { isMe?: boolean; bag?: BagBall[] };
 
 export type Quality = 'low' | 'high';
 
@@ -13,6 +14,8 @@ export interface Settings {
   showAimLine: boolean;
   quality: Quality;
   patternId: string;
+  /** Lane number (its tilt and crown), or 0 for a perfectly flat practice lane. */
+  lane: number;
   players: SetupPlayer[];
 }
 
@@ -25,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showAimLine: true,
   quality: 'high',
   patternId: 'house-40',
+  lane: 0,
   players: [{ name: 'Player 1', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false, isMe: true }],
 };
 

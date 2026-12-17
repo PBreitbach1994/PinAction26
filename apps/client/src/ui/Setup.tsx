@@ -1,12 +1,20 @@
 import { useEffect } from 'preact/hooks';
-import { BALLS, BOWLER_STYLES, COVERSTOCK_GRIP, OIL_PATTERNS, getOilPattern } from '@pinaction/core';
+import { useState } from 'preact/hooks';
+import { BOWLER_STYLES, describeTopography, getBall, OIL_PATTERNS, getOilPattern, topographyForLane } from '@pinaction/core';
+import { BallWall } from './BallWall';
+import { GritPicker, LayoutPicker } from './Equipment';
+import type { BagBall } from '../game/session';
 import { account } from '../net/account';
 import { settings, updateSettings, type SetupPlayer } from '../settings';
 import { navigate } from './nav';
 
 const MAX_PLAYERS = 4;
 
-export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId: string) => void }) {
+const MAX_BAG = 3;
+const LANES = 24;
+
+export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId: string, lane: number) => void }) {
+  const [picking, setPicking] = useState<number | null>(null);
   const s = settings.value;
   const players = s.players;
   const pattern = getOilPattern(s.patternId);
@@ -36,19 +44,61 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
     });
   const removePlayer = (i: number) => updateSettings({ players: players.filter((_, k) => k !== i) });
 
+  if (picking !== null) {
+    const p = players[picking];
+    const bag = p.bag?.length ? p.bag : [{ ballId: p.ballId }];
+    return (
+      <BallWall
+        title={`Add a ball to ${p.name}'s bag`}
+        action={{
+          label: () => 'Add to bag',
+          disabled: (b) =>
+            bag.length >= MAX_BAG ? `The bag holds ${MAX_BAG} balls` : bag.some((x) => x.ballId === b.id) ? 'Already in the bag' : null,
+          run: (b) => {
+            const next = [...bag, { ballId: b.id, grit: b.grit }];
+            setPlayer(picking, { bag: next, ballId: next[0].ballId });
+            setPicking(null);
+          },
+        }}
+        onClose={() => setPicking(null)}
+      />
+    );
+  }
+
   return (
     <div class="screen setup">
       <h2>New game</h2>
       <section>
         <h3>Lane conditions</h3>
         <select value={s.patternId} onChange={(e) => updateSettings({ patternId: e.currentTarget.value })} aria-label="Oil pattern">
-          {OIL_PATTERNS.map((p) => (
-            <option value={p.id} key={p.id}>
-              {p.name}
-            </option>
+          {(['recreational', 'challenge', 'sport'] as const).map((d) => (
+            <optgroup label={{ recreational: 'House shots', challenge: 'Challenge', sport: 'Sport' }[d]} key={d}>
+              {OIL_PATTERNS.filter((p) => p.difficulty === d).map((p) => (
+                <option value={p.id} key={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
-        <p class="muted">{pattern.description}</p>
+        <p class="muted">
+          {pattern.description}
+          {pattern.volumeMl && ` (${pattern.volumeMl} mL, ${pattern.ratio}:1)`}
+        </p>
+        <label>
+          Lane
+          <select value={String(s.lane)} onChange={(e) => updateSettings({ lane: Number(e.currentTarget.value) })} aria-label="Lane">
+            <option value="0">Practice lane (perfectly flat)</option>
+            {Array.from({ length: LANES }, (_, i) => (
+              <option value={String(i + 1)} key={i}>
+                Lane {i + 1}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p class="muted small">
+          {s.lane ? describeTopography(topographyForLane(s.lane)) : 'No tilt or crown: the lane plays exactly as the oil says.'}
+        </p>
       </section>
       <section>
         <h3>Bowlers</h3>
@@ -71,16 +121,11 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
                 ))}
               </select>
             </label>
-            <label>
-              Ball
-              <select value={p.ballId} onChange={(e) => setPlayer(i, { ballId: e.currentTarget.value })}>
-                {BALLS.map((b) => (
-                  <option value={b.id} key={b.id}>
-                    {b.name} ({COVERSTOCK_GRIP[b.coverstock].label})
-                  </option>
-                ))}
-              </select>
-            </label>
+            <BagEditor
+              bag={p.bag?.length ? p.bag : [{ ballId: p.ballId }]}
+              onChange={(bag) => setPlayer(i, { bag, ballId: bag[0].ballId })}
+              onAdd={() => setPicking(i)}
+            />
             <div class="toggle-group" role="group" aria-label="Hand">
               {(['right', 'left'] as const).map((h) => (
                 <button class={p.hand === h ? 'on' : ''} onClick={() => setPlayer(i, { hand: h })} key={h}>
@@ -120,10 +165,53 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
       </section>
       <div class="setup-actions">
         <button onClick={() => navigate('menu')}>Back</button>
-        <button class="primary big" onClick={() => onStart(players, s.patternId)}>
+        <button class="primary big" onClick={() => onStart(players, s.patternId, s.lane)}>
           Start game
         </button>
       </div>
+    </div>
+  );
+}
+
+/** A bowler's bag: up to three balls, each with its drilling and surface. */
+function BagEditor({ bag, onChange, onAdd }: { bag: BagBall[]; onChange: (b: BagBall[]) => void; onAdd: () => void }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const set = (i: number, patch: Partial<BagBall>) => onChange(bag.map((b, k) => (k === i ? { ...b, ...patch } : b)));
+  return (
+    <div class="bag">
+      <div class="bag-title">Bag</div>
+      {bag.map((b, i) => {
+        const spec = getBall(b.ballId);
+        return (
+          <div class="bag-ball" key={i}>
+            <div class="bag-ball-row">
+              <span class="ball-dot" style={{ background: spec.colors[0] }} />
+              <span class="bag-ball-name">
+                {spec.brand} {spec.name}
+              </span>
+              <button class="link" onClick={() => setOpen(open === i ? null : i)}>
+                {open === i ? 'Done' : 'Drill & surface'}
+              </button>
+              {bag.length > 1 && (
+                <button class="link" onClick={() => onChange(bag.filter((_, k) => k !== i))} aria-label={`Remove ${spec.name}`}>
+                  Remove
+                </button>
+              )}
+            </div>
+            {open === i && (
+              <div class="bag-ball-edit">
+                <LayoutPicker value={b.layout} onChange={(layout) => set(i, { layout })} />
+                <GritPicker value={b.grit ?? spec.grit} onChange={(grit) => set(i, { grit })} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {bag.length < MAX_BAG && (
+        <button class="secondary" onClick={onAdd}>
+          + Add a ball
+        </button>
+      )}
     </div>
   );
 }

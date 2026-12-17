@@ -1,4 +1,30 @@
-import type { PlayerSetup, ShotRecord, ThrowParams } from '@pinaction/core';
+import type { Attributes, BowlerStyle, CareerState, Layout, PlayerSetup, ShotRecord, Standing, ThrowParams } from '@pinaction/core';
+
+export interface CloudflareStatus {
+  enabled: boolean;
+  lastSyncAt?: string | null;
+  lastError?: string | null;
+  pending?: number;
+  missing?: string[];
+  extra?: string[];
+}
+
+export interface OwnedBall {
+  id: string;
+  ballId: string;
+  layout: Layout;
+  grit: number;
+}
+
+export interface Career {
+  state: CareerState;
+  bowler: BowlerStyle & { meterFallTime: number };
+  arsenal: OwnedBall[];
+  entry: { id: string; eventId: string; gamesBowled: number; gameInProgress: string | null; standings: Standing[] } | null;
+  events: { id: string; blockedBy: string | null }[];
+  recent: { eventId: string; place: number | null; prize: number | null; xp: number | null }[];
+}
+export type { Attributes };
 
 /** Thin, typed wrapper around the server's /api. */
 
@@ -119,7 +145,37 @@ export const api = {
   createGame: (body: NewGame) => request<{ id: string }>('POST', '/api/games', body).then((r) => r.id),
   addRoll: (id: string, body: RollBody) => request<{ duplicate: boolean; complete: boolean }>('POST', `/api/games/${id}/rolls`, body),
   abandon: (id: string) => request<void>('POST', `/api/games/${id}/abandon`),
-  members: () => request<{ members: Member[]; playerList: boolean }>('GET', '/api/admin/members'),
+  members: () => request<{ members: Member[]; playerList: boolean; cloudflare: CloudflareStatus }>('GET', '/api/admin/members'),
+  cloudflareSync: () => request<{ cloudflare: CloudflareStatus }>('POST', '/api/admin/cloudflare/sync'),
+  cloudflareImport: () => request<{ added: number; cloudflare: CloudflareStatus }>('POST', '/api/admin/cloudflare/import'),
+  // Career
+  career: () => request<{ career: Career | null }>('GET', '/api/career').then((r) => r.career),
+  startCareer: (styleId: string, hand: 'right' | 'left') =>
+    request<{ career: Career }>('POST', '/api/career', { styleId, hand }).then((r) => r.career),
+  spendPoints: (points: Partial<Record<'accuracy' | 'power' | 'revs' | 'control', number>>) =>
+    request<{ career: Career }>('POST', '/api/career/points', points).then((r) => r.career),
+  buyBall: (ballId: string, layout: Layout, grit?: number) =>
+    request<{ career: Career }>('POST', '/api/career/balls', { ballId, layout, grit }).then((r) => r.career),
+  resurface: (id: string, grit: number) =>
+    request<{ career: Career }>('POST', `/api/career/balls/${id}/resurface`, { grit }).then((r) => r.career),
+  redrill: (id: string, layout: Layout) =>
+    request<{ career: Career }>('POST', `/api/career/balls/${id}/redrill`, { layout }).then((r) => r.career),
+  sellBall: (id: string) => request<{ career: Career }>('DELETE', `/api/career/balls/${id}`).then((r) => r.career),
+  enterEvent: (eventId: string) => request<{ career: Career }>('POST', '/api/career/entry', { eventId }).then((r) => r.career),
+  withdraw: () => request<{ career: Career }>('POST', '/api/career/entry/withdraw').then((r) => r.career),
+  startEventGame: () => request<{ id: string }>('POST', '/api/career/entry/game').then((r) => r.id),
+  // Challenges
+  challengeBests: () => request<{ bests: Record<string, number> }>('GET', '/api/challenges').then((r) => r.bests),
+  challengeAttempt: (id: string, standing: number[][]) =>
+    request<{ score: number; previousBest: number | null; newBest: boolean }>(
+      'POST',
+      `/api/challenges/${encodeURIComponent(id)}/attempts`,
+      { standing },
+    ),
+  leaderboard: (id: string) =>
+    request<{ leaderboard: { name: string; score: number }[] }>('GET', `/api/challenges/${encodeURIComponent(id)}/leaderboard`).then(
+      (r) => r.leaderboard,
+    ),
   addMembers: (emails: string[], admin: boolean) => request<{ added: number }>('POST', '/api/admin/members', { emails, admin }),
   setAdmin: (email: string, admin: boolean) => request<void>('PATCH', `/api/admin/members/${encodeURIComponent(email)}`, { admin }),
   removeMember: (email: string) => request<void>('DELETE', `/api/admin/members/${encodeURIComponent(email)}`),

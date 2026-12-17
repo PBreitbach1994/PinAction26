@@ -1,6 +1,10 @@
+import { hashSeed, topographyForLane, type ChallengeDef } from '@pinaction/core';
 import { GameController } from '../game/controller';
 import { signedInUser } from '../net/account';
-import type { GameDetail } from '../net/api';
+import { api, type Career as CareerData, type GameDetail } from '../net/api';
+import { BallWall } from './BallWall';
+import { Career } from './Career';
+import { Challenges } from './Challenges';
 import { loadLocalGame } from '../net/localGame';
 import { settings, type SetupPlayer } from '../settings';
 import { Admin } from './Admin';
@@ -12,6 +16,9 @@ import { Menu } from './Menu';
 import { navigate, screen } from './nav';
 import { SettingsScreen } from './SettingsScreen';
 import { Setup } from './Setup';
+
+/** What the results screen's main button does: repeat the last game or challenge, or go back to the career. */
+const again = { run: () => navigate('setup'), label: 'Bowl again' };
 
 export function App({ ctl, error }: { ctl: GameController | null; error: string | null }) {
   const s = screen.value;
@@ -34,7 +41,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
     );
 
   /** A new game replaces any unfinished one (after asking). */
-  const start = (players: SetupPlayer[], patternId: string) => {
+  const start = (players: SetupPlayer[], patternId: string, lane: number) => {
     const saved = loadLocalGame();
     if (saved) {
       if (!window.confirm('Start a new game? Your unfinished game will be marked as abandoned.')) return;
@@ -44,21 +51,58 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
     ctl.start(
       players.map((p) => ({ ...p, isMe: !!user && !!p.isMe })),
       patternId,
-      { save: true, upload: !!user },
+      { save: true, upload: !!user, topography: lane ? topographyForLane(lane) : undefined },
     );
+    again.run = () => start(settings.value.players, settings.value.patternId, settings.value.lane);
+    again.label = 'Bowl again';
+    navigate('game');
+  };
+
+  const playChallenge = (def: ChallengeDef) => {
+    const me = settings.value.players.find((p) => p.isMe) ?? settings.value.players[0];
+    ctl.startChallenge(def, { ...me, isMe: true }, !!signedInUser());
+    again.run = () => playChallenge(def);
+    again.label = 'Try again';
+    navigate('game');
+  };
+
+  /** Starts or continues a career event game: the server's game, the career bowler and bag. */
+  const bowlCareer = async (gameId: string, career: CareerData) => {
+    const saved = loadLocalGame();
+    if (saved && !saved.synced) {
+      if (!window.confirm('Start your event game? Your unfinished quick game will be marked as abandoned.')) return;
+      GameController.abandonSaved(saved);
+    }
+    const detail = await api.game(gameId);
+    ctl.resumeFromServer(detail, {
+      players: [
+        {
+          isMe: true,
+          bowler: career.bowler,
+          bag: career.arsenal.map((b) => ({ ballId: b.ballId, layout: b.layout, grit: b.grit })),
+          ballId: career.arsenal[0]?.ballId,
+        },
+      ],
+      // Each event game is on its own lane.
+      topography: topographyForLane(1 + (hashSeed(gameId) % 24)),
+    });
+    again.run = () => navigate('career');
+    again.label = 'Back to career';
     navigate('game');
   };
   const resume = () => {
     const saved = loadLocalGame();
     if (!saved) return;
     ctl.resume(saved);
+    const career = saved.players.some((p) => p.bowler);
+    again.run = career ? () => navigate('career') : () => navigate('setup');
+    again.label = career ? 'Back to career' : 'New game';
     navigate('game');
   };
   const continueFromServer = (g: GameDetail) => {
     ctl.resumeFromServer(g);
     navigate('game');
   };
-  const again = () => start(settings.value.players, settings.value.patternId);
 
   return (
     <>
@@ -69,7 +113,15 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       {s === 'profile' && <Profile />}
       {s === 'admin' && <Admin />}
       {s === 'history' && <History onContinue={continueFromServer} />}
-      {s === 'game' && <Hud ctl={ctl} onAgain={again} />}
+      {s === 'balls' && (
+        <BallWall
+          onClose={() => navigate('menu')}
+          note="Every ball in the game, with the maker's published specs. Use them in Play (add them to a bowler's bag)."
+        />
+      )}
+      {s === 'career' && <Career onBowl={(id, c) => void bowlCareer(id, c)} />}
+      {s === 'challenges' && <Challenges onPlay={playChallenge} />}
+      {s === 'game' && <Hud ctl={ctl} onAgain={() => again.run()} againLabel={again.label} />}
     </>
   );
 }
