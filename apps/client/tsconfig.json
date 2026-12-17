@@ -3,7 +3,8 @@
   "compilerOptions": {
     "types": ["vite/client"],
     "jsx": "react-jsx",
-    "jsxImportSource": "preact"
+    "jsxImportSource": "preact",
+    "allowImportingTsExtensions": true
   },
-  "include": ["src", "vite.config.ts", "e2e"]
+  "include": ["src", "vite.config.ts", "build", "e2e"]
 }

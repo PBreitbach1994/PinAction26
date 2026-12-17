@@ -81,6 +81,13 @@ jobs:
           curl -sI http://localhost:8080/ | grep -qi 'content-security-policy'
           curl -sf http://localhost:8080/api/health | grep -q '"ok":true'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/me)" = 401
+          # The physics engine: its own file, served as WebAssembly, compressed and cached.
+          wasm=$(curl -sf http://localhost:8080/ | grep -o '/assets/index-[^"]*\.js' | head -1 | xargs -I{} curl -sf http://localhost:8080{} | grep -o '/assets/rapier-[A-Za-z0-9_-]*\.wasm' | head -1)
+          test -n "$wasm"
+          headers=$(curl -sI -H 'Accept-Encoding: gzip' "http://localhost:8080$wasm")
+          echo "$headers" | grep -qi '^content-type: application/wasm'
+          echo "$headers" | grep -qi '^content-encoding: gzip'
+          echo "$headers" | grep -qi 'cache-control: public, max-age=31536000, immutable'
       - name: Logs
         if: failure()
         run: docker compose logs --tail 100

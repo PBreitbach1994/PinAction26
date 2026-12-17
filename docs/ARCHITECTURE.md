@@ -84,6 +84,16 @@ balls and computes every score itself. Retries are idempotent (`seq`).
 **Who can play.** Cloudflare Access proves the email; the server checks it
 against the player list (`allowed_emails`) and `ADMIN_EMAILS`.
 
+## The physics engine download
+
+Rapier's npm package inlines its WebAssembly as a base64 string. For
+production builds, `apps/client/build/rapierWasm.ts` decodes it back into a
+hashed `rapier-*.wasm` file (byte-identical to the package's own `.wasm`),
+which the browser compiles while it downloads and caches separately from the
+game code. About 1.2 MB compressed instead of about 2 MB, and 0.97 MB of
+JavaScript to parse instead of 5 MB. Development and Node (tests, server)
+use the package as it is.
+
 ## Timing
 
 Physics runs at a fixed 240 steps per second. The frame loop accumulates

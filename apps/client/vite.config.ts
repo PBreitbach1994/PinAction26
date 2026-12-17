@@ -1,13 +1,17 @@
 import { defineConfig } from 'vite';
+import { rapierWasm } from './build/rapierWasm.ts';
 
 export default defineConfig({
   oxc: {
     jsx: { runtime: 'automatic', importSource: 'preact' },
   },
+  plugins: [rapierWasm()],
   build: {
     target: 'es2022',
-    chunkSizeWarningLimit: 5500, // the physics engine (WebAssembly, inlined) is most of the bundle
+    // three.js and the physics engine's JavaScript side (the engine itself is a separate .wasm).
+    chunkSizeWarningLimit: 1100,
   },
+  worker: { format: 'es', plugins: () => [rapierWasm()] },
   // Forward /api to the game server (apps/server) in development and preview.
   server: { port: 5173, proxy: { '/api': { target: process.env.API_URL ?? 'http://localhost:3000', ws: true } } },
   preview: { proxy: { '/api': { target: process.env.API_URL ?? 'http://localhost:3000', ws: true } } },

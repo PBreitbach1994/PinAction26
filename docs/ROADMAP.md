@@ -31,8 +31,6 @@ Decisions so far:
 
 - Straight-on pocket hits carry a little too often; tune pin carry against
   the USBC pin carry study.
-- The physics engine is inlined as base64 (≈2 MB gzipped). Loading it as a
-  separate `.wasm` file would cut the download and allow streaming compile.
 - Server-side physics replay. Today the server applies the rules to each
   ball (it rejects impossible pinfalls and computes every score) but trusts
   which pins the client's physics knocked down. Replaying throws on the

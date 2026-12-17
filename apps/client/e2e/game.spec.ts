@@ -7,6 +7,24 @@ test('loads to the menu without errors at full graphics quality', async ({ page 
   expect(errors).toEqual([]);
 });
 
+test('the physics engine arrives as its own WebAssembly file, compiled while streaming', async ({ page }) => {
+  const wasm: { type: string | undefined; size: number }[] = [];
+  page.on('response', async (r) => {
+    if (r.url().endsWith('.wasm')) wasm.push({ type: r.headers()['content-type'], size: (await r.body()).length });
+  });
+  // Warnings too: wasm-bindgen warns if it has to fall back from streaming compile.
+  const warnings: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'warning' && /wasm|WebAssembly/i.test(m.text())) warnings.push(m.text());
+  });
+  const errors = await openGame(page);
+  await expect.poll(() => wasm.length).toBe(1);
+  expect(wasm[0].type).toMatch(/^application\/wasm/);
+  expect(wasm[0].size).toBeGreaterThan(1_000_000);
+  expect(warnings).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test('bowls a ball and scores it', async ({ page }) => {
   const errors = await openGame(page);
   await startGame(page);
