@@ -25,7 +25,9 @@ import {
   type OilGrid,
   type Vec3,
 } from '@pinaction/core';
-import { approachTexture, ballTexture, LANE_TEX_LENGTH, laneTexture, maskingTexture, pinTexture } from './textures';
+import { approachTexture, ballTexture, LANE_TEX_LENGTH, laneTexture, pinTexture } from './textures';
+import { buildCenter, type CenterBuild } from './centerScene';
+import { themeFor, type CenterTheme } from './centers';
 import type { Quality } from '../settings';
 
 /** Distance between lane centres (lane + two gutters + capping). */
@@ -53,6 +55,13 @@ export class LaneScene {
   private oilTexture: THREE.DataTexture;
   private neighbours = new THREE.Group();
   private sun: THREE.DirectionalLight;
+  private hemi: THREE.HemisphereLight;
+  private laneLights: THREE.PointLight[] = [];
+  private pinSpot: THREE.SpotLight;
+  /** The bowling center around the lanes (walls, ceiling, masking units...). */
+  private center: CenterBuild | null = null;
+  private centerId = '';
+  private quality: Quality = 'high';
   private camPos = new THREE.Vector3(0, 1.5, 3);
   private camLook = new THREE.Vector3(0, 0, -18);
   private camMode: CameraMode = 'aim';
@@ -72,7 +81,8 @@ export class LaneScene {
     this.scene.background = new THREE.Color('#07080f');
     this.scene.fog = new THREE.Fog('#07080f', 22, 45);
 
-    this.scene.add(new THREE.HemisphereLight('#bcc8ff', '#2a1a10', 0.45));
+    this.hemi = new THREE.HemisphereLight('#bcc8ff', '#2a1a10', 0.45);
+    this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight('#fff3e0', 1.6);
     this.sun.position.set(1.5, 6, HEADPIN_Z + 4);
     this.sun.target.position.set(0, 0, HEADPIN_Z - 0.4);
@@ -91,12 +101,14 @@ export class LaneScene {
     for (let z = -2; z > HEADPIN_Z; z -= 5) {
       const l = new THREE.PointLight('#ffe7c4', 2.2, 9, 1.6);
       l.position.set(0, 2.6, z);
+      this.laneLights.push(l);
       this.scene.add(l);
     }
     // Spot on the pin deck.
     const spot = new THREE.SpotLight('#ffffff', 25, 7, 0.6, 0.5, 1.2);
     spot.position.set(0, 2.2, HEADPIN_Z + 1.2);
     spot.target.position.set(0, 0, HEADPIN_Z - 0.5);
+    this.pinSpot = spot;
     this.scene.add(spot, spot.target);
 
     this.scene.add(this.buildLane(true, 0));
@@ -104,7 +116,7 @@ export class LaneScene {
       for (const s of [-1, 1]) this.neighbours.add(this.buildLane(false, s * i));
     }
     this.scene.add(this.neighbours);
-    this.scene.add(this.buildRoom());
+    this.setCenter('neon-nights');
 
     // Pins.
     const pinGeo = pinGeometry();
@@ -236,14 +248,6 @@ export class LaneScene {
     const curtain = new THREE.Mesh(new THREE.PlaneGeometry(LANE_WIDTH + 2 * GUTTER_WIDTH + 0.14, 1.4), sharedDarkMaterial());
     curtain.position.set(0, 0.35, PIT_END_Z);
     group.add(curtain);
-    // Masking unit hides the pinsetter.
-    const mask = new THREE.Mesh(
-      new THREE.PlaneGeometry(LANE_WIDTH + 2 * GUTTER_WIDTH + 0.14, 0.45),
-      new THREE.MeshBasicMaterial({ map: maskingTexture(offset + 7, active), toneMapped: false }),
-    );
-    mask.position.set(0, 1.45, HEADPIN_Z - 0.35);
-    group.add(mask);
-
     if (!active) {
       // Static pins on neighbouring lanes.
       const pins = new THREE.InstancedMesh(pinGeometry(), new THREE.MeshStandardMaterial({ map: pinTextureShared(), roughness: 0.3 }), 10);
@@ -254,30 +258,37 @@ export class LaneScene {
     return group;
   }
 
-  private buildRoom(): THREE.Group {
-    const room = new THREE.Group();
-    const width = LANE_PITCH * (NEIGHBOURS * 2 + 1) + 4;
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, 12), new THREE.MeshStandardMaterial({ color: '#1a1030', roughness: 0.9 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(0, -0.01, APPROACH_LENGTH + 6);
-    room.add(floor);
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(width, 40), new THREE.MeshStandardMaterial({ color: '#0d0b18', roughness: 1 }));
-    ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.set(0, 3.2, -8);
-    room.add(ceiling);
-    // Neon strip along the ceiling for atmosphere.
-    for (const s of [-1, 1]) {
-      const neon = new THREE.Mesh(
-        new THREE.BoxGeometry(0.04, 0.04, 30),
-        new THREE.MeshBasicMaterial({ color: s < 0 ? '#ff3d7f' : '#2de2e6', toneMapped: false }),
-      );
-      neon.position.set(s * (width / 2 - 1), 3.0, -8);
-      room.add(neon);
+  /** Switches the bowling center: walls, lights, masking units and fixtures. */
+  setCenter(id: string) {
+    const t: CenterTheme = themeFor(id);
+    if (t.id === this.centerId) return;
+    this.centerId = t.id;
+    if (this.center) {
+      this.scene.remove(this.center.group);
+      this.center.dispose();
     }
-    return room;
+    this.center = buildCenter(t, { lanePitch: LANE_PITCH, neighbours: NEIGHBOURS, activeLaneNumber: 7 });
+    this.center.setNeighboursVisible(this.quality === 'high');
+    this.scene.add(this.center.group);
+    this.scene.background = new THREE.Color(t.background);
+    this.scene.fog = new THREE.Fog(t.background, t.fog[0], t.fog[1]);
+    this.renderer.toneMappingExposure = t.exposure;
+    this.scene.environmentIntensity = t.envIntensity;
+    this.hemi.color.set(t.hemi.sky);
+    this.hemi.groundColor.set(t.hemi.ground);
+    this.hemi.intensity = t.hemi.intensity;
+    for (const l of this.laneLights) {
+      l.color.set(t.laneLight.color);
+      l.intensity = t.laneLight.intensity;
+    }
+    this.pinSpot.intensity = t.pinSpot;
+    (sharedCappingMaterial() as THREE.MeshStandardMaterial).color.set(t.capping);
+    (sharedKickbackMaterial() as THREE.MeshStandardMaterial).color.set(t.kickback);
   }
 
   setQuality(q: Quality) {
+    this.quality = q;
+    this.center?.setNeighboursVisible(q === 'high');
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 2 : 1));
     this.renderer.shadowMap.enabled = q === 'high';
     this.neighbours.visible = q === 'high';

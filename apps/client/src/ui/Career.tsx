@@ -4,6 +4,7 @@ import {
   ATTRIBUTE_MAX,
   ATTRIBUTES,
   BOWLER_STYLES,
+  centerForEvent,
   DEFAULT_LAYOUT,
   EVENTS,
   getBall,
@@ -309,7 +310,8 @@ function Events({ career, onEnter }: { career: CareerData; onEnter: (id: string)
                     <div>
                       <div class="ball-name">{ev.name}</div>
                       <div class="muted small">
-                        {ev.games} game{ev.games > 1 ? 's' : ''} · {getOilPattern(ev.patternId).name} · {ev.field + 1} bowlers
+                        {ev.games} game{ev.games > 1 ? 's' : ''} · {getOilPattern(ev.patternId).name} · {ev.field + 1} bowlers ·{' '}
+                        {centerForEvent(ev.id, ev.tier).name}
                       </div>
                     </div>
                     <div class="challenge-best">

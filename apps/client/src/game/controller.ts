@@ -113,6 +113,11 @@ export class GameController {
 
   private resyncing = false;
 
+  /** Which bowling center to draw (purely visual). */
+  setCenter(id: string) {
+    this.scene.setCenter(id);
+  }
+
   /**
    * The server replays every throw and keeps its own result. The two agree
    * (the simulation is deterministic), but if they ever don't, the server's

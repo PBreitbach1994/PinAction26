@@ -1,4 +1,4 @@
-import type { ChallengeDef } from '@pinaction/core';
+import { centerForEvent, getEvent, type ChallengeDef } from '@pinaction/core';
 import { GameController } from '../game/controller';
 import { signedInUser } from '../net/account';
 import { api, type Career as CareerData, type Duel, type GameDetail } from '../net/api';
@@ -50,6 +50,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       GameController.abandonSaved(saved);
     }
     const user = signedInUser();
+    ctl.setCenter(settings.value.centerId);
     ctl.start(
       players.map((p) => ({ ...p, isMe: !!user && !!p.isMe })),
       patternId,
@@ -66,6 +67,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
 
   const playChallenge = (def: ChallengeDef) => {
     const me = settings.value.players.find((p) => p.isMe) ?? settings.value.players[0];
+    ctl.setCenter(settings.value.centerId);
     ctl.startChallenge(def, { ...me, isMe: true }, !!signedInUser());
     again.run = () => playChallenge(def);
     again.label = 'Try again';
@@ -80,6 +82,9 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       GameController.abandonSaved(saved);
     }
     const detail = await api.game(gameId);
+    // Each event is held at its own center.
+    const event = career.entry ? getEvent(career.entry.eventId) : undefined;
+    ctl.setCenter(event ? centerForEvent(event.id, event.tier).id : settings.value.centerId);
     ctl.resumeFromServer(detail, {
       players: [
         {
@@ -110,6 +115,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       return;
     }
     const me = settings.value.players.find((p) => p.isMe) ?? settings.value.players[0];
+    ctl.setCenter(settings.value.centerId);
     ctl.resumeFromServer(await api.game(id), { players: [{ isMe: true, bag: me.bag }] });
     again.run = () => navigate('online');
     again.label = backLabel;
@@ -121,6 +127,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
   const resume = () => {
     const saved = loadLocalGame();
     if (!saved) return;
+    ctl.setCenter(settings.value.centerId);
     ctl.resume(saved);
     const career = saved.players.some((p) => p.bowler);
     again.run = career ? () => navigate('career') : () => navigate('setup');

@@ -5,6 +5,8 @@ import {
   RELEASE_LIMITS,
   type Release,
   BOWLER_STYLES,
+  CENTERS,
+  getCenter,
   describeTopography,
   getBall,
   laneSurfaceForLane,
@@ -96,6 +98,17 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
           {pattern.description}
           {pattern.volumeMl && ` (${pattern.volumeMl} mL, ${pattern.ratio}:1)`}
         </p>
+        <label>
+          Bowling center
+          <select value={s.centerId} onChange={(e) => updateSettings({ centerId: e.currentTarget.value })} aria-label="Bowling center">
+            {CENTERS.map((c) => (
+              <option value={c.id} key={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p class="muted small">{getCenter(s.centerId).description}</p>
         <label>
           Lane
           <select value={String(s.lane)} onChange={(e) => updateSettings({ lane: Number(e.currentTarget.value) })} aria-label="Lane">

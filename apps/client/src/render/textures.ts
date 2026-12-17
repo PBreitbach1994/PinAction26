@@ -205,35 +205,3 @@ export function ballTexture(ball: BallSpec): THREE.CanvasTexture {
   g.fillText(ball.name.toUpperCase().slice(0, 18), W * 0.75, H * 0.5 + 34);
   return canvasTexture(c);
 }
-
-/** The masking unit above the pit. */
-export function maskingTexture(laneNumber: number, active: boolean): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 256;
-  const g = c.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, 1024, 256);
-  grad.addColorStop(0, active ? '#1b0b3a' : '#120a22');
-  grad.addColorStop(0.5, active ? '#3b0f5c' : '#1d0f33');
-  grad.addColorStop(1, active ? '#0b2a4a' : '#0a1626');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 1024, 256);
-  // Neon stripes.
-  for (let i = 0; i < 6; i++) {
-    g.strokeStyle = ['#ff3d7f', '#2de2e6', '#f9c80e'][i % 3];
-    g.globalAlpha = active ? 0.7 : 0.35;
-    g.lineWidth = 6;
-    g.beginPath();
-    g.moveTo(-100 + i * 220, 256);
-    g.lineTo(100 + i * 220, 0);
-    g.stroke();
-  }
-  g.globalAlpha = 1;
-  g.fillStyle = '#ffffff';
-  g.textAlign = 'center';
-  g.font = '900 92px system-ui, sans-serif';
-  g.shadowColor = '#ff3d7f';
-  g.shadowBlur = active ? 24 : 8;
-  g.fillText(active ? 'PINACTION26' : `LANE ${laneNumber}`, 512, 160);
-  return canvasTexture(c);
-}

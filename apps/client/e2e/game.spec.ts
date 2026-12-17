@@ -161,3 +161,22 @@ test("a bowler's own numbers: entered once, thrown with, and accepted by the ser
   expect(replies[0]).toMatchObject({ verified: true, corrected: false });
   expect(errors).toEqual([]);
 });
+
+test('every bowling center can be chosen and bowled in', async ({ page }) => {
+  test.slow();
+  const errors = await openGame(page, { quality: 'high' });
+  // "Start a new game? Your unfinished game..." after the first one.
+  page.on('dialog', (d) => void d.accept());
+  for (const name of ['Maple Grove Lanes', 'Orbit Cosmic Bowl', "Starlite '72", 'Championship Arena', 'Neon Nights Bowl']) {
+    await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
+    await page.getByLabel('Bowling center').selectOption({ label: name });
+    await page.getByRole('button', { name: 'Start game' }).click();
+    await expect(page.locator('button.bowl')).toHaveText('Bowl', { timeout: SLOW ? 60_000 : 20_000 });
+    await page.getByTitle('Quit to menu').click();
+  }
+  // The choice is remembered.
+  await page.reload();
+  await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
+  await expect(page.getByLabel('Bowling center')).toHaveValue('neon-nights');
+  expect(errors).toEqual([]);
+});

@@ -23,6 +23,7 @@ async function boot() {
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
   const R = await initPhysics();
   const scene = new LaneScene(canvas);
+  scene.setCenter(settings.value.centerId);
   const ctl = new GameController(R, scene);
 
   const resize = () => scene.resize(window.innerWidth, window.innerHeight);
@@ -73,6 +74,7 @@ async function boot() {
     if (room.status === 'lobby' || startedRoom === room.code) return;
     startedRoom = room.code;
     const me = settings.peek().players.find((p) => p.isMe) ?? settings.peek().players[0];
+    ctl.setCenter(settings.value.centerId);
     ctl.startLive(room, history, { ...me, isMe: true });
     history = [];
     navigate('game');

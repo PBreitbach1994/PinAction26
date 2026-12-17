@@ -16,6 +16,8 @@ export interface Settings {
   patternId: string;
   /** Lane number (its tilt and crown), or 0 for a perfectly flat practice lane. */
   lane: number;
+  /** The bowling center (how the place looks; see CENTERS). */
+  centerId: string;
   players: SetupPlayer[];
 }
 
@@ -29,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quality: 'high',
   patternId: 'house-40',
   lane: 0,
+  centerId: 'neon-nights',
   players: [{ name: 'Player 1', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false, isMe: true }],
 };
 

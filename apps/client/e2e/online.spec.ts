@@ -10,6 +10,7 @@ async function bowler(browser: Browser, name: string): Promise<Page> {
 }
 
 test('two bowlers play a live game from their own devices', async ({ page, browser }) => {
+  test.slow(); // two browsers
   await openGame(page);
   await page.getByRole('button', { name: /Online/ }).click();
   await page.getByRole('button', { name: 'Create room' }).click();
@@ -72,6 +73,7 @@ test('start a league, see standings, and bowl a league game', async ({ page }) =
 });
 
 test('a tournament: sign up, start, and the bracket shows the match', async ({ page, browser }) => {
+  test.slow(); // two browsers
   await openGame(page);
   await page.getByRole('button', { name: /Online/ }).click();
   await page.getByRole('tab', { name: 'Tournaments' }).click();
