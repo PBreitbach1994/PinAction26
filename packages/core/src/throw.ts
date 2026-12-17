@@ -82,7 +82,12 @@ export function releaseState(t: ThrowParams): { position: Vec3; linvel: Vec3; an
     z: Math.cos(rot) * fwd.z + Math.sin(rot) * side.z,
   };
   const w = t.revRpm * RPM;
-  const angvel = { x: w * Math.cos(tilt) * h.x, y: w * Math.sin(tilt), z: w * Math.cos(tilt) * h.z };
+  // Axis tilt raises the PAP (the axis end on the bowler's hand side). For a
+  // right-hander the spin vector points left, away from the PAP, so its
+  // vertical part is negative; a left-hander's is the mirror image (spin is
+  // a pseudovector, so the mirror flips its vertical part).
+  const tiltSign = t.hand === 'right' ? -1 : 1;
+  const angvel = { x: w * Math.cos(tilt) * h.x, y: tiltSign * w * Math.sin(tilt), z: w * Math.cos(tilt) * h.z };
 
   return { position: { x: x0, y: BALL_RADIUS, z: -0.05 }, linvel, angvel };
 }

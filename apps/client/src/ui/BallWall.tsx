@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'preact/hooks';
-import { BALLS, COVERSTOCK_GRIP, type BallSpec, type Coverstock } from '@pinaction/core';
+import { BALLS, COVER_PHYSICS, type BallSpec, type Coverstock } from '@pinaction/core';
 import { hookRating, SpecTable } from './Equipment';
 
 /**
@@ -45,9 +45,9 @@ export function BallWall({
         </select>
         <select value={cover} onChange={(e) => setCover(e.currentTarget.value as Coverstock)} aria-label="Coverstock">
           <option value="all">All coverstocks</option>
-          {(Object.keys(COVERSTOCK_GRIP) as Coverstock[]).map((c) => (
+          {(Object.keys(COVER_PHYSICS) as Coverstock[]).map((c) => (
             <option value={c} key={c}>
-              {COVERSTOCK_GRIP[c].label}
+              {COVER_PHYSICS[c].label}
             </option>
           ))}
         </select>
@@ -72,7 +72,7 @@ export function BallWall({
                   <span class="ball-brand">{b.brand}</span>
                   <span class="ball-name">{b.name}</span>
                   <span class="muted small">
-                    {COVERSTOCK_GRIP[b.coverstock].label} · hook {hookRating(b)}/10
+                    {COVER_PHYSICS[b.coverstock].label} · hook {hookRating(b)}/10
                   </span>
                 </span>
                 {b.price != null && <span class="ball-price">${b.price}</span>}

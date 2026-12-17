@@ -74,3 +74,21 @@ describe('release state', () => {
     expect(releaseState({ ...base, hand: 'left', launchErrorDeg: 2 }).linvel.x).toBeLessThan(0);
   });
 });
+
+describe('mirror symmetry of the release', () => {
+  it("a left-hander's spin is the mirror image of a right-hander's (spin is a pseudovector: w' = -M w)", () => {
+    const t = { ...base, axisRotationDeg: 45, axisTiltDeg: 14 };
+    const r = releaseState(t).angvel;
+    const l = releaseState({ ...t, hand: 'left' }).angvel;
+    // M = mirror in x: (x, y, z) -> (-x, y, z); -M w = (x, -y, -z)
+    expect(l.x).toBeCloseTo(r.x, 12);
+    expect(l.y).toBeCloseTo(-r.y, 12);
+    expect(l.z).toBeCloseTo(-r.z, 12);
+  });
+
+  it("tilt raises a right-hander's PAP (the right end of the axis)", () => {
+    const w = releaseState({ ...base, axisRotationDeg: 0, axisTiltDeg: 20 }).angvel;
+    // The PAP is the end opposite the spin vector for a right-hander: (-w) has +y.
+    expect(-w.y).toBeGreaterThan(0);
+  });
+});

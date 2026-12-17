@@ -1,4 +1,4 @@
-import { BALLS, COVERSTOCK_GRIP, DEFAULT_LAYOUT, LAYOUT_PRESETS, type BallSpec, type Layout } from '@pinaction/core';
+import { BALLS, COVER_PHYSICS, DEFAULT_LAYOUT, LAYOUT_PRESETS, type BallSpec, type Layout } from '@pinaction/core';
 
 export const GRITS = [
   { grit: 500, label: '500 sanded (most early read)' },
@@ -79,7 +79,7 @@ export function GritPicker({ value, onChange }: { value: number; onChange: (g: n
 }
 
 const rawHook = (b: BallSpec) => {
-  const cover = COVERSTOCK_GRIP[b.coverstock];
+  const cover = COVER_PHYSICS[b.coverstock];
   return cover.dry * (1 + 8 * b.differential) * (1 + 3 * (b.massBias ?? 0)) * (1 + (2.6 - b.rg) * 1.5);
 };
 const REACTIVE = BALLS.filter((b) => b.coverstock.endsWith('reactive')).map(rawHook);
@@ -101,7 +101,7 @@ export function SpecTable({ ball }: { ball: BallSpec }) {
   return (
     <dl class="spec-table">
       <dt>Coverstock</dt>
-      <dd>{ball.coverstockName || COVERSTOCK_GRIP[ball.coverstock].label}</dd>
+      <dd>{ball.coverstockName || COVER_PHYSICS[ball.coverstock].label}</dd>
       <dt>Core</dt>
       <dd>
         {ball.coreName ? `${ball.coreName} ` : ''}({ball.coreType ?? 'symmetric'})

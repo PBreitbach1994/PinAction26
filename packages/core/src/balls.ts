@@ -93,30 +93,12 @@ export const LAYOUT_PRESETS: { id: string; name: string; layout: Layout; descrip
 
 export const DEFAULT_LAYOUT: Layout = LAYOUT_PRESETS[0].layout;
 
-/** How much of a core's differential becomes track flare at this pin distance (0.5 .. 1). */
-export function flareFactor(pinToPapIn: number): number {
-  const p = Math.min(6.75, Math.max(0, pinToPapIn));
-  return 0.5 + 0.5 * Math.sin((Math.PI * p) / 6.75);
-}
-
 /** A particular ball as drilled and surfaced (what a bowler actually throws). */
 export interface BallSetup {
   layout?: Layout;
   /** Current surface grit (after a resurface); defaults to the factory finish. */
   grit?: number;
 }
-
-/**
- * How the coverstock grips: `dry` scales friction on the dry back end, `oil`
- * scales friction in the oil (aggressive covers read the oil earlier).
- */
-export const COVERSTOCK_GRIP: Record<Coverstock, { dry: number; oil: number; label: string }> = {
-  plastic: { dry: 0.42, oil: 0.75, label: 'Plastic (polyester)' },
-  urethane: { dry: 0.72, oil: 1.05, label: 'Urethane' },
-  'pearl-reactive': { dry: 1.05, oil: 0.9, label: 'Pearl reactive' },
-  'hybrid-reactive': { dry: 1.12, oil: 1.05, label: 'Hybrid reactive' },
-  'solid-reactive': { dry: 1.18, oil: 1.25, label: 'Solid reactive' },
-};
 
 /** PinAction's own house balls (always available). */
 export const HOUSE_BALLS: BallSpec[] = [
@@ -189,34 +171,4 @@ const byId = new Map(BALLS.map((b) => [b.id, b]));
 
 export function getBall(id: string): BallSpec {
   return byId.get(id) ?? HOUSE_BALLS[0];
-}
-
-/**
- * Friction multipliers for a ball, combining coverstock, surface and core.
- * Returns separate multipliers for oily and dry lane.
- */
-export function ballGrip(ball: BallSpec, setup: BallSetup = {}): { dry: number; oil: number } {
-  const cover = COVERSTOCK_GRIP[ball.coverstock];
-  const layout = setup.layout ?? DEFAULT_LAYOUT;
-  // Sanded surfaces (low grit) grab more in the oil and a little less on the
-  // back end; polish does the opposite.
-  const grit = setup.grit ?? ball.grit;
-  const g = Math.log10(Math.min(6000, Math.max(300, grit)) / 1500); // ~ -0.7 .. 0.6
-  const oilSurface = 1 - 0.28 * g;
-  const drySurface = 1 + 0.06 * g;
-  // Track flare: more (effective) differential means more fresh cover meets
-  // the lane. Normalised so the benchmark layout gives the core's rated flare.
-  const effectiveDiff = (ball.differential * flareFactor(layout.pinToPapIn)) / flareFactor(DEFAULT_LAYOUT.pinToPapIn);
-  const flare = 1 + 3.2 * (effectiveDiff - 0.035);
-  // Drill angle: low reads earlier (more grip in the oil), high saves energy
-  // for the back end. t is -1 at 10 degrees, 0 at 50, +1 at 90.
-  const t = Math.max(-1, Math.min(1, (layout.drillAngleDeg - 50) / 40));
-  const oilAngle = 1 - 0.15 * t;
-  const dryAngle = 1 + 0.08 * t;
-  // Asymmetric cores add a little more back-end response.
-  const asym = 1 + 2 * (ball.massBias ?? 0);
-  return {
-    dry: cover.dry * drySurface * flare * dryAngle * asym,
-    oil: cover.oil * oilSurface * flare * oilAngle,
-  };
 }

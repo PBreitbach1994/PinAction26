@@ -1,5 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { ballGrip, getBall, type BallSetup, type BallSpec } from './balls';
+import { getBall, type BallSetup, type BallSpec } from './balls';
+import { BallBody, coreOrientation, principalInertia } from './ballDynamics';
+import { COVER_PHYSICS, CONTACT, contactFriction, LANE_SURFACES, type LaneSurface } from './contact';
 import { FLAT, slopeAt, type LaneTopography } from './topography';
 import {
   APPROACH_LENGTH,
@@ -20,7 +22,7 @@ import {
   PIT_END_Z,
   xToBoard,
 } from './lane';
-import { LANE_PHYSICS, oilAt, oilCoverage, type OilGrid } from './oil';
+import { oilAt, type OilGrid } from './oil';
 import { BALL_RADIUS, ballMass, handBoardToX, releaseState, type ThrowParams, type Vec3 } from './throw';
 import type { Hand } from './bowler';
 import { FT, G, IN, MPH, toMph } from './units';
@@ -67,6 +69,8 @@ export interface ShotAnalysis {
   breakpointFt: number;
   /** Where the ball stopped skidding and went into a full roll (ft), or null. */
   rollFt: number | null;
+  /** Total track flare on the lane, in inches of cover (how far the track migrated). */
+  flareIn: number;
   /** Angle the ball entered the pins at, in degrees. */
   entryAngleDeg: number;
   /** Board (hand-relative) the ball was on when it reached the head pin. */
@@ -171,8 +175,11 @@ export class LaneSim {
   private ball: RAPIER.RigidBody | null = null;
   private ballSpec: BallSpec = getBall('');
   private ballSetup: BallSetup = {};
-  private grip = ballGrip(getBall(''));
+  /** The ball while it is on the lane (our own rigid-body dynamics). */
+  private body: BallBody | null = null;
+  private laneSurface: LaneSurface = LANE_SURFACES.synthetic;
   private topography: LaneTopography = FLAT;
+  private flareIn = 0;
   private bumperColliders: RAPIER.Collider[] = [];
   private oil: OilGrid;
   private throwParams: ThrowParams | null = null;
@@ -274,11 +281,19 @@ export class LaneSim {
     this.topography = t;
   }
 
+  setLaneSurface(surface: LaneSurface) {
+    this.laneSurface = surface;
+  }
+
+  private bumpersOn = false;
+
   setBumpers(on: boolean) {
+    this.bumpersOn = on;
     for (const c of this.bumperColliders) c.setEnabled(on);
   }
 
   private removeBall() {
+    this.body = null;
     if (this.ball) {
       this.handles.delete(this.ball.handle);
       this.world.removeRigidBody(this.ball);
@@ -330,6 +345,7 @@ export class LaneSim {
     this.stepCount = 0;
     this.ballGone = false;
     this.throwParams = null;
+    this.flareIn = 0;
   }
 
   /** Releases the ball. */
@@ -337,24 +353,52 @@ export class LaneSim {
     this.removeBall();
     this.resetShotState();
     this.throwParams = t;
-    const R = this.R;
     this.ballSpec = getBall(t.ballId);
     this.ballSetup = t.equipment ?? {};
-    this.grip = ballGrip(this.ballSpec, this.ballSetup);
     const m = ballMass(this.ballSpec.weightLb);
-    const I = m * (this.ballSpec.rg * IN) ** 2;
     const s = releaseState(t);
+    // The spin axis at release passes through the bowler's PAP; the layout
+    // places the core relative to it.
+    const w = s.angvel;
+    const wl = Math.hypot(w.x, w.y, w.z);
+    const axis = wl > 1e-6 ? { x: w.x / wl, y: w.y / wl, z: w.z / wl } : { x: -1, y: 0, z: 0 };
+    const travel = s.linvel;
+    this.body = new BallBody({
+      pos: s.position,
+      vel: s.linvel,
+      angVel: s.angvel,
+      q: coreOrientation(axis, travel, this.ballSetup.layout, 4.25, t.hand),
+      massKg: m,
+      radius: BALL_RADIUS,
+      inertia: principalInertia(this.ballSpec, m),
+    });
+    this.analysis.launchSpeedMph = t.speedMph;
+    this.analysis.revRpm = t.revRpm;
+    this.analysis.gutter = false;
+  }
+
+  /**
+   * Hands the ball over to the physics engine for the pin deck, gutters and
+   * pit, carrying over its full state: position, velocity, spin, orientation
+   * and inertia.
+   */
+  private handOff() {
+    const b = this.body!;
+    this.flareIn = b.flareInches();
+    const R = this.R;
+    const [i1, i2, i3] = principalInertia(this.ballSpec, b.m);
     const body = this.world.createRigidBody(
       R.RigidBodyDesc.dynamic()
-        .setTranslation(s.position.x, s.position.y, s.position.z)
-        .setLinvel(s.linvel.x, s.linvel.y, s.linvel.z)
-        .setAngvel(s.angvel)
+        .setTranslation(b.pos.x, b.pos.y, b.pos.z)
+        .setRotation(b.q)
+        .setLinvel(b.vel.x, b.vel.y, b.vel.z)
+        .setAngvel(b.angVel())
         .setCcdEnabled(true)
         .setCanSleep(false),
     );
     this.world.createCollider(
       R.ColliderDesc.ball(BALL_RADIUS)
-        .setMassProperties(m, { x: 0, y: 0, z: 0 }, { x: I, y: I, z: I }, IDENTITY)
+        .setMassProperties(b.m, { x: 0, y: 0, z: 0 }, { x: i1, y: i2, z: i3 }, IDENTITY)
         .setFriction(0.12)
         .setRestitution(0.6)
         .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
@@ -363,68 +407,90 @@ export class LaneSim {
     );
     this.ball = body;
     this.handles.set(body.handle, 'ball');
-    this.analysis.launchSpeedMph = t.speedMph;
-    this.analysis.revRpm = t.revRpm;
-    this.analysis.gutter = false;
+    this.body = null;
   }
 
+  /** Substeps per physics step for the ball's own dynamics. */
+  private static readonly SUBSTEPS = 4;
+
   /**
-   * The heart of the ball motion. At the contact patch the ball's surface
-   * slides relative to the lane until it is rolling. Friction opposes that
-   * slide, and how much friction depends on the oil under the ball and the
-   * ball's coverstock. Sliding friction both slows the ball down and turns
-   * its side rotation into hook: skid, then hook, then roll.
+   * The heart of the ball motion, while the ball is on the lane. At the
+   * contact patch the cover slides over the lane until the ball rolls.
+   * Friction opposes the slide; how much depends on the oil film between
+   * lane and cover (lane oil plus oil the ball has picked up), the cover's
+   * roughness and chemistry, and the lane surface. The same friction slows
+   * the ball, turns side rotation into hook, and, through the core's
+   * lopsided inertia, makes the spin axis migrate (track flare).
    */
-  private applyLaneFriction() {
+  private stepBall() {
+    const b = this.body!;
+    const cover = COVER_PHYSICS[this.ballSpec.coverstock];
+    const grit = this.ballSetup.grit ?? this.ballSpec.grit;
+    const h = SIM_DT / LaneSim.SUBSTEPS;
+    for (let k = 0; k < LaneSim.SUBSTEPS; k++) {
+      const p = b.pos;
+      // Gravity holds the ball on the lane; the lane holds it up.
+      b.vel = { x: b.vel.x, y: 0, z: b.vel.z };
+      b.pos = { x: p.x, y: BALL_RADIUS, z: p.z };
+      const patch = b.contactPatch();
+      const laneOil = p.z <= 0 ? oilAt(this.oil, p.x, p.z) : 0;
+      const ballOil = b.surfaceOil[patch];
+      const mu = contactFriction({ laneOil, ballOil, cover, grit, surface: this.laneSurface });
+      const slip = b.applyContactFriction(mu, b.m * G * h);
+      // The patch and the lane share oil while they touch.
+      b.surfaceOil[patch] += CONTACT.transferPerStep * (laneOil * this.laneSurface.oilHold - ballOil);
+      if (p.z < -0.05) b.touched[patch] = 1;
+      // Rolling resistance and the lane's slope (topography).
+      const speed = Math.hypot(b.vel.x, b.vel.z);
+      let jx = 0;
+      let jz = 0;
+      if (speed > 0.01) {
+        const rr = CONTACT.rollingResistance * b.m * G * h;
+        jx -= (b.vel.x / speed) * rr;
+        jz -= (b.vel.z / speed) * rr;
+      }
+      jx -= b.m * G * slopeAt(this.topography, p.x, p.z) * h;
+      b.vel = { x: b.vel.x + jx / b.m, y: 0, z: b.vel.z + jz / b.m };
+      if (this.analysis.rollFt == null && slip < 0.08 && p.z < -3) this.analysis.rollFt = -p.z / FT;
+      // Bumpers: bounce off the rail above the gutter.
+      if (this.bumpersOn && Math.abs(b.pos.x) + BALL_RADIUS > HALF_WIDTH + 0.01 && Math.sign(b.vel.x) === Math.sign(b.pos.x)) {
+        b.vel = { x: -0.35 * b.vel.x, y: 0, z: b.vel.z };
+      }
+      b.integrate(h);
+    }
+    // Oil on the cover soaks in over time (reactive resin soaks fastest).
+    const keep = 1 - cover.absorbPerSecond * SIM_DT;
+    for (let i = 0; i < b.surfaceOil.length; i++) b.surfaceOil[i] *= keep;
+    // Off the lane (gutter) or at the pins: the physics engine takes over.
+    if (Math.abs(b.pos.x) > HALF_WIDTH || b.pos.z <= HEADPIN_Z + 0.5) this.handOff();
+  }
+
+  /** Friction for the ball on the pin deck (after hand-off): dry, isotropic. */
+  private applyDeckFriction() {
     const b = this.ball;
     if (!b) return;
     const p = b.translation();
-    if (Math.abs(p.x) > HALF_WIDTH || p.z < PIN_DECK_END_Z || p.z > 0.2) return;
-    if (p.y > BALL_RADIUS + 0.004) return; // in the air
+    if (Math.abs(p.x) > HALF_WIDTH || p.z < PIN_DECK_END_Z || p.y > BALL_RADIUS + 0.004) return;
     const v = b.linvel();
     const w = b.angvel();
-    // Contact point velocity: v + w x r, with r = (0, -R, 0).
-    const sx = v.x + w.y * 0 - w.z * -BALL_RADIUS;
-    const sz = v.z + w.x * -BALL_RADIUS - w.y * 0;
+    const sx = v.x + BALL_RADIUS * w.z;
+    const sz = v.z - BALL_RADIUS * w.x;
     const slip = Math.hypot(sx, sz);
-
+    if (slip < 1e-4) return;
     const m = ballMass(this.ballSpec.weightLb);
     const I = m * (this.ballSpec.rg * IN) ** 2;
-    const grip = this.grip;
-    const cover = oilCoverage(oilAt(this.oil, p.x, p.z));
-    const mu = LANE_PHYSICS.muDry * grip.dry * (1 - cover) + LANE_PHYSICS.muOil * grip.oil * cover;
-
-    let jx = 0;
-    let jz = 0;
-    if (slip > 1e-4) {
-      // Impulse that would stop the slide completely this step.
-      const k = 1 / m + (BALL_RADIUS * BALL_RADIUS) / I;
-      const maxJ = slip / k;
-      const J = Math.min(mu * m * G * SIM_DT, maxJ);
-      jx = (-sx / slip) * J;
-      jz = (-sz / slip) * J;
-    }
-    // Rolling resistance: a small force that slows a rolling ball.
-    const speed = Math.hypot(v.x, v.z);
-    if (speed > 0.01) {
-      const rr = LANE_PHYSICS.rollingResistance * m * G * SIM_DT;
-      jx -= (v.x / speed) * rr;
-      jz -= (v.z / speed) * rr;
-    }
-    // Lane topography: gravity along the slope across the lane.
-    const slope = slopeAt(this.topography, p.x, p.z);
-    const jSlope = -m * G * slope * SIM_DT;
-    b.applyImpulse({ x: jx + jSlope, y: 0, z: jz }, true);
-    // Torque from the friction at the contact point: r x J, r = (0, -R, 0).
+    const mu = COVER_PHYSICS[this.ballSpec.coverstock].muDry * this.laneSurface.dryFactor;
+    const J = Math.min(mu * m * G * SIM_DT, slip / (1 / m + (BALL_RADIUS * BALL_RADIUS) / I));
+    const jx = (-sx / slip) * J;
+    const jz = (-sz / slip) * J;
+    b.applyImpulse({ x: jx, y: 0, z: jz }, true);
     b.applyTorqueImpulse({ x: -BALL_RADIUS * jz, y: 0, z: BALL_RADIUS * jx }, true);
-
-    // Bookkeeping for the shot analysis.
-    if (this.analysis.rollFt == null && slip < 0.08 && p.z < -3) this.analysis.rollFt = -p.z / FT;
   }
 
   /** Advances the simulation by one fixed step. */
   step() {
-    this.applyLaneFriction();
+    if (this.body) this.stepBall();
+    else this.applyDeckFriction();
     this.world.step(this.eventQueue);
     this.time += SIM_DT;
     this.stepCount++;
@@ -440,10 +506,10 @@ export class LaneSim {
   }
 
   private track() {
-    const b = this.ball;
-    if (!b || !this.throwParams) return;
-    const p = b.translation();
-    const v = b.linvel();
+    if (!this.throwParams) return;
+    const p = this.body ? this.body.pos : this.ball?.translation();
+    const v = this.body ? this.body.vel : this.ball?.linvel();
+    if (!p || !v) return;
     const hand = this.throwParams.hand;
     const outward = hand === 'right' ? p.x : -p.x;
     const handBoard = (x: number) => (hand === 'right' ? xToBoard(x) : xToBoard(-x));
@@ -497,11 +563,13 @@ export class LaneSim {
   }
 
   ballPose(): BodyPose | null {
+    if (this.body) return { position: { ...this.body.pos }, rotation: { ...this.body.q } };
     if (!this.ball) return null;
     return { position: this.ball.translation(), rotation: this.ball.rotation() };
   }
 
   ballVelocity(): Vec3 | null {
+    if (this.body) return { ...this.body.vel };
     return this.ball ? this.ball.linvel() : null;
   }
 
@@ -549,6 +617,7 @@ export class LaneSim {
       breakpointBoard: Number.isFinite(maxOutX) ? (hand === 'right' ? xToBoard(maxOutX) : xToBoard(-maxOutX)) : 0,
       breakpointFt: -a.maxOutZ / FT,
       rollFt: a.rollFt ?? null,
+      flareIn: this.body ? this.body.flareInches() : this.flareIn,
       entryAngleDeg: a.entryAngleDeg ?? 0,
       boardAtPins: a.boardAtPins ?? 0,
       gutter: a.gutter ?? false,
@@ -591,6 +660,7 @@ export class LaneSim {
       launchErrorDeg: 0,
     };
     this.throwBall(t);
+    this.handOff();
     const b = this.ball!;
     const back = 1.2; // start this far in front of the head pin
     const a = (opts.entryAngleDeg * Math.PI) / 180;

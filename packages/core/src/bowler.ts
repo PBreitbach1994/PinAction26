@@ -46,7 +46,7 @@ export const BOWLER_STYLES: BowlerStyle[] = [
     axisTilt: 18,
     speedRange: [13, 20],
     accuracy: 1.1,
-    defaultAim: { laydownBoard: 12, targetBoard: 8.5, axisRotationDeg: 40 },
+    defaultAim: { laydownBoard: 12, targetBoard: 10, axisRotationDeg: 40 },
   },
   {
     id: 'tweener',
@@ -56,7 +56,7 @@ export const BOWLER_STYLES: BowlerStyle[] = [
     axisTilt: 14,
     speedRange: [14, 21],
     accuracy: 1.0,
-    defaultAim: { laydownBoard: 14, targetBoard: 9, axisRotationDeg: 45 },
+    defaultAim: { laydownBoard: 14, targetBoard: 10.5, axisRotationDeg: 45 },
   },
   {
     id: 'cranker',
@@ -66,7 +66,7 @@ export const BOWLER_STYLES: BowlerStyle[] = [
     axisTilt: 11,
     speedRange: [15, 22],
     accuracy: 0.85,
-    defaultAim: { laydownBoard: 18, targetBoard: 10.5, axisRotationDeg: 55 },
+    defaultAim: { laydownBoard: 18, targetBoard: 12.5, axisRotationDeg: 55 },
   },
   {
     id: 'two-handed',
@@ -76,7 +76,7 @@ export const BOWLER_STYLES: BowlerStyle[] = [
     axisTilt: 8,
     speedRange: [15, 21],
     accuracy: 0.8,
-    defaultAim: { laydownBoard: 24, targetBoard: 14, axisRotationDeg: 60 },
+    defaultAim: { laydownBoard: 24, targetBoard: 16, axisRotationDeg: 60 },
   },
 ];
 

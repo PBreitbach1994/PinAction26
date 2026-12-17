@@ -18,6 +18,7 @@ function shot(standing: number[], opts: { gutter?: boolean } = {}): ShotResult {
       breakpointBoard: 7,
       breakpointFt: 40,
       rollFt: 50,
+      flareIn: 2,
       entryAngleDeg: 5,
       boardAtPins: 17.5,
       gutter: opts.gutter ?? false,

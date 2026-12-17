@@ -15,3 +15,5 @@ export * from './career';
 export * from './challenges';
 export * from './catalogue';
 export * from './namedPatterns';
+export * from './ballDynamics';
+export * from './contact';

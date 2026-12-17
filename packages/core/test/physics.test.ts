@@ -69,8 +69,10 @@ describe('ball motion', () => {
     const l = sim.simulateToPins({ ...TWEENER, hand: 'left' });
     // Straight-line board at the pins from laydown 14 through 9 at 15 ft would be ~ -6 (off the lane).
     expect(r.boardAtPins).toBeGreaterThan(r.breakpointBoard + 5);
-    expect(l.boardAtPins).toBeCloseTo(r.boardAtPins, 2); // within ~0.01 board (float rounding)
-    expect(l.entryAngleDeg).toBeCloseTo(r.entryAngleDeg, 2);
+    // Within 0.02 board: the ball's surface-oil patches are evenly spread but not
+    // mirror-symmetric, so a lefty's ball touches slightly different patches.
+    expect(Math.abs(l.boardAtPins - r.boardAtPins)).toBeLessThan(0.02);
+    expect(Math.abs(l.entryAngleDeg - r.entryAngleDeg)).toBeLessThan(0.02);
   });
 });
 

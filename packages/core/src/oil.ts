@@ -1,5 +1,6 @@
 import { BOARDS, FOUL_TO_HEADPIN, xToBoard } from './lane';
 import { FT } from './units';
+import { lubrication } from './contact';
 import { NAMED_PATTERNS, type NamedPatternSpec } from './namedPatterns';
 
 /**
@@ -30,22 +31,6 @@ export interface OilGrid {
 }
 
 export const FEET = Math.ceil(FOUL_TO_HEADPIN / FT);
-
-/**
- * Lane friction constants (reference reactive ball). These are the main
- * tuning knobs of the physics; see docs/PHYSICS.md for how they were chosen
- * and `npm run tune` for the report used to check them.
- */
-export const LANE_PHYSICS = {
-  /** Sliding friction on a fully oiled lane. */
-  muOil: 0.02,
-  /** Sliding friction on a dry lane. */
-  muDry: 0.2,
-  /** Rolling resistance coefficient. */
-  rollingResistance: 0.006,
-  /** How quickly oil depth saturates the friction reduction. */
-  coverageRate: 10,
-};
 
 function smoothstep(edge0: number, edge1: number, x: number) {
   const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
@@ -190,7 +175,7 @@ export function oilAt(grid: OilGrid, x: number, z: number): number {
  * heavy application. Saturates, so extra oil beyond ~1 unit matters little.
  */
 export function oilCoverage(units: number): number {
-  return 1 - Math.exp(-LANE_PHYSICS.coverageRate * units);
+  return lubrication(units, 2000);
 }
 
 /**
