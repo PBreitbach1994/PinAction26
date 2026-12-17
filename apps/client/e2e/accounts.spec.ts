@@ -98,3 +98,30 @@ test('history and stats screens', async ({ page }) => {
   await page.getByRole('button', { name: 'Save name' }).click();
   await expect(page.getByRole('heading', { name: 'Strike King' })).toBeVisible();
 });
+
+test('honor scores: a 300 shows on My stats with the deeper numbers', async ({ page }) => {
+  const user = `honor-${Math.random().toString(36).slice(2, 8)}@test.local`;
+  await openGame(page, { user });
+  // A perfect game saved through the API (as the game does, ball by ball).
+  const headers = { 'x-dev-user': user };
+  const game = await page.request.post('/api/games', {
+    headers,
+    data: {
+      patternId: 'house-40',
+      players: [{ name: 'Me', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false, isMe: true }],
+    },
+  });
+  const id = (await game.json()).id;
+  for (let seq = 0; seq < 12; seq++) {
+    const r = await page.request.post(`/api/games/${id}/rolls`, {
+      headers,
+      data: { seq, record: { standing: [], placements: [], gutter: false, track: [] } },
+    });
+    expect(r.ok()).toBe(true);
+  }
+  await page.getByRole('button', { name: 'My stats' }).click();
+  await expect(page.locator('.honor.perfect')).toContainText('300 game');
+  await expect(page.locator('.honor-list').last()).toContainText('First 250 game');
+  await expect(page.locator('.stat', { hasText: 'Most strikes in a row' })).toContainText('12');
+  await expect(page.locator('.stat', { hasText: 'Clean games' })).toContainText('1');
+});

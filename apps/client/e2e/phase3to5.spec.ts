@@ -83,3 +83,51 @@ test('admins see whether Cloudflare sync is on', async ({ page }) => {
   await page.getByRole('button', { name: 'Admin: player list' }).click();
   await expect(page.getByText('Cloudflare sync is off')).toBeVisible();
 });
+
+test('career with your own numbers: saved, thrown with, checked by the server; the meter shows power', async ({ page }) => {
+  test.slow();
+  const throws: { revRpm: number; axisTiltDeg: number; axisRotationDeg: number }[] = [];
+  const replies: { verified: boolean; corrected: boolean }[] = [];
+  page.on('request', (r) => {
+    if (/\/rolls$/.test(r.url()) && r.method() === 'POST') throws.push(r.postDataJSON().throw);
+  });
+  page.on('response', async (r) => {
+    if (/\/rolls$/.test(r.url()) && r.request().method() === 'POST') replies.push(await r.json());
+  });
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('button', { name: 'Start career' }).click();
+  // A real sensor session: 17.2 mph, 405 rpm, 18° tilt, 60° rotation.
+  await page.getByLabel('Use my own numbers').check();
+  await page.getByLabel('Release speed (mph)').fill('17.2');
+  await page.getByLabel('Rev rate (rpm)').fill('405');
+  await page.getByLabel('Axis tilt (°)').fill('18');
+  await page.getByLabel('Axis rotation (°)').fill('60');
+  await page.getByRole('button', { name: 'Save my numbers' }).click();
+  await expect(page.getByText('Saved your numbers.')).toBeVisible();
+  await expect(page.locator('.career')).toContainText('Now: 405 rpm, tilt 18°, rotation 60°');
+
+  await page.getByRole('tab', { name: 'Events' }).click();
+  await page.locator('.challenge-card', { hasText: 'Tuesday League Night' }).getByRole('button', { name: /Enter/ }).click();
+  await page.getByRole('button', { name: 'Bowl game 1' }).click();
+  await expect(page.locator('.release')).toContainText('405 rpm · tilt 18° · rotation 60°');
+
+  // The meter shows the power (and its speed) while you swing.
+  const button = page.locator('button.bowl');
+  await expect(button).toHaveText('Bowl', { timeout: SLOW ? 60_000 : 20_000 });
+  await button.dispatchEvent('pointerdown');
+  await expect(page.locator('.meter-readout')).toHaveText(/^Power \d+% · \d+\.\d mph$/);
+  const first = await page.locator('.meter-readout').textContent();
+  await page.waitForTimeout(300);
+  expect(await page.locator('.meter-readout').textContent()).not.toBe(first); // rising
+  await button.dispatchEvent('pointerdown');
+  const set = await page.locator('.meter-readout').textContent();
+  await page.waitForTimeout(300);
+  expect(await page.locator('.meter-readout').textContent()).toBe(set); // locked in
+  await button.dispatchEvent('pointerdown');
+
+  await expect.poll(() => replies.length, { timeout: SLOW ? 150_000 : 45_000 }).toBe(1);
+  expect(throws[0]).toMatchObject({ axisTiltDeg: 18, axisRotationDeg: 60 });
+  expect(replies[0]).toMatchObject({ verified: true, corrected: false });
+  expect(errors).toEqual([]);
+});

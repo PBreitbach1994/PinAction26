@@ -154,3 +154,41 @@ describe("a bowler's own release", () => {
     expect(bad.statusCode).toBe(400);
   });
 });
+
+describe('career with your own release', () => {
+  const PRO = 'realnumbers@example.com';
+  const as = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) =>
+    app.inject({ method, url, payload: body as object, headers: { 'x-test-user': PRO } });
+  const release = { speedMph: 17.2, revRpm: 405, axisTiltDeg: 18, axisRotationDeg: 60 };
+
+  it('is saved on the career, used for event games, and locked while one is in progress', async () => {
+    await as('POST', '/api/career', { styleId: 'tweener', hand: 'right' });
+    let res = await as('PUT', '/api/career/release', { release });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().career.state.release).toEqual(release);
+    expect(res.json().career.bowler).toMatchObject({ revRate: 405, axisTilt: 18 });
+    expect((await as('PUT', '/api/career/release', { release: { ...release, revRpm: 5000 } })).statusCode).toBe(400);
+
+    await as('POST', '/api/career/entry', { eventId: 'league-night' });
+    const id = (await as('POST', '/api/career/entry/game')).json().id;
+    const game = (await as('GET', `/api/games/${id}`)).json().game;
+    expect(game.players[0].release).toEqual(release);
+    // Can't change it mid-game.
+    expect((await as('PUT', '/api/career/release', { release: null })).statusCode).toBe(409);
+    // Throws with the release are accepted (with an owned ball).
+    const owned = (await as('GET', '/api/career')).json().career.arsenal as { ballId: string; layout: unknown; grit: number }[];
+    const ball = owned.find((b) => b.ballId === 'hybrid-benchmark')!;
+    const mine = {
+      ...THROW,
+      speedMph: 17.2,
+      revRpm: 405,
+      axisTiltDeg: 18,
+      axisRotationDeg: 60,
+      equipment: { layout: ball.layout, grit: ball.grit },
+    };
+    res = await as('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE, throw: mine });
+    expect(res.statusCode, res.body).toBe(200);
+    res = await as('POST', `/api/games/${id}/rolls`, { seq: 1, record: STRIKE, throw: { ...mine, axisRotationDeg: 45 } });
+    expect(res.statusCode).toBe(422);
+  });
+});

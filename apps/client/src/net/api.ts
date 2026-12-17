@@ -1,5 +1,6 @@
 import type {
   Attributes,
+  HonorId,
   BowlerStyle,
   CareerState,
   Layout,
@@ -130,6 +131,21 @@ export interface TournamentDetail {
 }
 type Setup = { styleId: string; hand: string; ballId: string; release?: Release | null };
 
+export interface Honors {
+  honors: { id: HonorId; date: string; score: number; gameIds: string[] }[];
+  stats: {
+    games: number;
+    sparePct: number | null;
+    singlePinPct: number | null;
+    splitPct: number | null;
+    cleanGames: number;
+    games200: number;
+    games250: number;
+    longestStreak: number;
+    sevenTen: { left: number; made: number };
+  };
+}
+
 /** Thin, typed wrapper around the server's /api. */
 
 export interface User {
@@ -245,6 +261,7 @@ export const api = {
   updateMe: (patch: { displayName?: string; preferences?: User['preferences'] }) =>
     request<{ user: User }>('PATCH', '/api/me', patch).then((r) => r.user),
   stats: () => request<{ stats: Stats }>('GET', '/api/me/stats').then((r) => r.stats),
+  honors: () => request<Honors>('GET', '/api/me/honors'),
   games: (status?: GameStatus, limit = 30) =>
     request<{ games: GameSummary[] }>('GET', `/api/games?limit=${limit}${status ? `&status=${status}` : ''}`).then((r) => r.games),
   game: (id: string) => request<{ game: GameDetail }>('GET', `/api/games/${id}`).then((r) => r.game),
@@ -264,6 +281,8 @@ export const api = {
   career: () => request<{ career: Career | null }>('GET', '/api/career').then((r) => r.career),
   startCareer: (styleId: string, hand: 'right' | 'left') =>
     request<{ career: Career }>('POST', '/api/career', { styleId, hand }).then((r) => r.career),
+  setCareerRelease: (release: Release | null) =>
+    request<{ career: Career }>('PUT', '/api/career/release', { release }).then((r) => r.career),
   spendPoints: (points: Partial<Record<'accuracy' | 'power' | 'revs' | 'control', number>>) =>
     request<{ career: Career }>('POST', '/api/career/points', points).then((r) => r.career),
   buyBall: (ballId: string, layout: Layout, grit?: number) =>

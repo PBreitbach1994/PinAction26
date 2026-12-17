@@ -60,7 +60,8 @@ export const game = {
   aim: signal<Aim>({ laydownBoard: 14, targetBoard: 9, axisRotationDeg: 45 }),
   /** Which ball in the current player's bag is selected. */
   bagIndex: signal(0),
-  meter: signal({ phase: 'idle' as TimingMeter['phase'], position: 0, power: 0 }),
+  /** The swing meter; `speedMph` is the release speed the current power gives. */
+  meter: signal({ phase: 'idle' as TimingMeter['phase'], position: 0, power: 0, speedMph: 0 }),
   lastShot: signal<LastShot | null>(null),
   celebration: signal<(Celebration & { id: number }) | null>(null),
   coach: signal<string | null>(null),
@@ -367,7 +368,7 @@ export class GameController {
       game.bagIndex.value = this.bagIndex[s.currentIndex] ?? 0;
       game.phase.value = mine ? 'aiming' : 'waiting';
       game.coach.value = null;
-      game.meter.value = { phase: 'idle', position: 0, power: 0 };
+      game.meter.value = { phase: 'idle', position: 0, power: 0, speedMph: 0 };
     });
     this.resyncIfCorrected();
     this.scene.setBall(this.currentBall().ballId);
@@ -518,7 +519,14 @@ export class GameController {
     const phase = game.phase.value;
     if (phase === 'swinging') {
       const ended = this.meter.update(dt);
-      game.meter.value = { phase: this.meter.phase, position: this.meter.position, power: this.meter.power };
+      // While rising, the marker is the power; once set, the power is fixed.
+      const power = this.meter.phase === 'power' ? clamp(this.meter.position, 0, 1) : this.meter.power;
+      game.meter.value = {
+        phase: this.meter.phase,
+        position: this.meter.position,
+        power,
+        speedMph: powerToSpeed(power, bowlerFor(this.player).speedRange),
+      };
       if (ended) this.release();
     }
     if (phase === 'rolling') {

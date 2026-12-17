@@ -18,6 +18,7 @@ import {
   type CareerState,
   type GameStats,
   type Layout,
+  type Release,
 } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
@@ -154,6 +155,23 @@ export async function spend(pool: Pool, userId: string, points: Partial<Attribut
   });
 }
 
+/**
+ * Sets (or clears) the bowler's own measured release. Not while a career game
+ * is in progress: the server checks every ball against the release the game
+ * started with.
+ */
+export async function setRelease(pool: Pool, userId: string, release: Release | null) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    const busy = await c.query(
+      `select 1 from games where owner_id = $1 and career_entry_id is not null and status = 'in_progress' limit 1`,
+      [userId],
+    );
+    if (busy.rowCount) throw new HttpError(409, 'Finish the career game in progress first');
+    await saveState(c, userId, { ...s, release });
+  });
+}
+
 /** Charges money, or refuses if there isn't enough. */
 async function charge(c: Db, userId: string, amount: number): Promise<CareerState> {
   const s = await requireState(c, userId, true);
@@ -266,8 +284,16 @@ export async function startEventGame(pool: Pool, userId: string, playerName: str
       [userId, ev.patternId, entry.id],
     );
     await c.query(
-      `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers) values ($1, 0, $2, $3, $4, $5, $6, false)`,
-      [g[0].id, userId, playerName.slice(0, 16), s.styleId, s.hand, owned[0]?.ballId ?? 'house-plastic'],
+      `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers, release) values ($1, 0, $2, $3, $4, $5, $6, false, $7)`,
+      [
+        g[0].id,
+        userId,
+        playerName.slice(0, 16),
+        s.styleId,
+        s.hand,
+        owned[0]?.ballId ?? 'house-plastic',
+        s.release ? JSON.stringify(s.release) : null,
+      ],
     );
     // Each event game is on its own lane of the centre.
     await c.query(`update games set lane = $2 where id = $1`, [g[0].id, careerLane(g[0].id)]);

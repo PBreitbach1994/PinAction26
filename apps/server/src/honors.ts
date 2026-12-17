@@ -1,0 +1,168 @@
+import {
+  gameHonors,
+  gameReport,
+  Match,
+  seriesHonor,
+  type GameReport,
+  type HonorId,
+  type PlayerSetup,
+  type ShotRecord,
+} from '@pinaction/core';
+import type { Release } from '@pinaction/core';
+import type { Db } from './db';
+
+interface Row {
+  id: string;
+  pattern_id: string;
+  completed_at: Date;
+  league_id: string | null;
+  league_week: number | null;
+  career_entry_id: string | null;
+  slot: number;
+}
+
+export interface Honor {
+  id: HonorId;
+  date: string;
+  /** The game's score, or the series total. */
+  score: number;
+  gameIds: string[];
+}
+
+/** A gap longer than this between games starts a new session (for three-game sets outside leagues and events). */
+const SESSION_GAP_MS = 3 * 3600_000;
+
+/**
+ * Every honor score and the deeper stats, worked out from all of a bowler's
+ * finished games (so games from before this feature count too).
+ *
+ * Three-game sets for series honors: a league week's games, a career event's
+ * games, otherwise games bowled in one sitting (less than 3 hours apart),
+ * taken in threes in the order they were finished.
+ */
+export async function honorsAndStats(db: Db, userId: string) {
+  const games = (
+    await db.query<Row>(
+      `select g.id, g.pattern_id, g.completed_at, g.league_id, g.league_week, g.career_entry_id, p.slot
+         from games g join game_players p on p.game_id = g.id
+        where p.user_id = $1 and g.status = 'complete' and p.score is not null
+        order by g.completed_at, g.id`,
+      [userId],
+    )
+  ).rows;
+  const ids = games.map((g) => g.id);
+  const players = (
+    await db.query<{
+      game_id: string;
+      slot: number;
+      name: string;
+      style_id: string;
+      hand: 'right' | 'left';
+      ball_id: string;
+      bumpers: boolean;
+      release: Release | null;
+    }>(
+      `select game_id, slot, name, style_id, hand, ball_id, bumpers, release from game_players where game_id = any($1) order by game_id, slot`,
+      [ids],
+    )
+  ).rows;
+  const rolls = (
+    await db.query<{ game_id: string; record: ShotRecord }>(
+      `select game_id, record from rolls where game_id = any($1) order by game_id, seq`,
+      [ids],
+    )
+  ).rows;
+  const setupsOf = new Map<string, PlayerSetup[]>();
+  for (const p of players) {
+    const list = setupsOf.get(p.game_id) ?? [];
+    list.push({ name: p.name, styleId: p.style_id, hand: p.hand, ballId: p.ball_id, bumpers: p.bumpers });
+    setupsOf.set(p.game_id, list);
+  }
+  const rollsOf = new Map<string, ShotRecord[]>();
+  for (const r of rolls) {
+    const list = rollsOf.get(r.game_id) ?? [];
+    list.push(r.record);
+    rollsOf.set(r.game_id, list);
+  }
+
+  const reports: { game: Row; report: GameReport }[] = [];
+  for (const g of games) {
+    try {
+      const m = Match.restore(setupsOf.get(g.id) ?? [], g.pattern_id, rollsOf.get(g.id) ?? []);
+      reports.push({ game: g, report: gameReport(m.players[g.slot].game) });
+    } catch {
+      // A game that can't be rebuilt (shouldn't happen) is left out rather than breaking the page.
+    }
+  }
+
+  const honors: Honor[] = [];
+  const at = (g: Row) => g.completed_at.toISOString();
+  let first200 = false;
+  let first250 = false;
+  for (const { game, report } of reports) {
+    for (const id of gameHonors(report)) honors.push({ id, date: at(game), score: report.score, gameIds: [game.id] });
+    if (!first200 && report.score >= 200) {
+      first200 = true;
+      honors.push({ id: 'first-200', date: at(game), score: report.score, gameIds: [game.id] });
+    }
+    if (!first250 && report.score >= 250) {
+      first250 = true;
+      honors.push({ id: 'first-250', date: at(game), score: report.score, gameIds: [game.id] });
+    }
+  }
+
+  // Three-game sets.
+  const sets = new Map<string, typeof reports>();
+  let session = 0;
+  let last: number | null = null;
+  for (const r of reports) {
+    const t = r.game.completed_at.getTime();
+    let key: string;
+    if (r.game.league_id) key = `league:${r.game.league_id}:${r.game.league_week}`;
+    else if (r.game.career_entry_id) key = `career:${r.game.career_entry_id}`;
+    else {
+      if (last !== null && t - last > SESSION_GAP_MS) session++;
+      last = t;
+      key = `session:${session}`;
+    }
+    const list = sets.get(key) ?? [];
+    list.push(r);
+    sets.set(key, list);
+  }
+  for (const list of sets.values()) {
+    for (let i = 0; i + 3 <= list.length; i += 3) {
+      const three = list.slice(i, i + 3);
+      const total = three.reduce((s, x) => s + x.report.score, 0);
+      const id = seriesHonor(total);
+      if (id) honors.push({ id, date: at(three[2].game), score: total, gameIds: three.map((x) => x.game.id) });
+    }
+  }
+  honors.sort((a, b) => b.date.localeCompare(a.date));
+
+  const sum = (f: (r: GameReport) => number) => reports.reduce((s, x) => s + f(x.report), 0);
+  const pct = (made: number, chances: number) => (chances ? Math.round((100 * made) / chances) : null);
+  const spareChances = sum((r) => r.spareChances);
+  return {
+    honors,
+    stats: {
+      games: reports.length,
+      sparePct: pct(
+        sum((r) => r.sparesMade),
+        spareChances,
+      ),
+      singlePinPct: pct(
+        sum((r) => r.singlePinMade),
+        sum((r) => r.singlePinChances),
+      ),
+      splitPct: pct(
+        sum((r) => r.splitsMade),
+        sum((r) => r.splitChances),
+      ),
+      cleanGames: reports.filter((x) => x.report.clean).length,
+      games200: reports.filter((x) => x.report.score >= 200).length,
+      games250: reports.filter((x) => x.report.score >= 250).length,
+      longestStreak: Math.max(0, ...reports.map((x) => x.report.longestStreak)),
+      sevenTen: { left: sum((r) => r.sevenTen.left), made: sum((r) => r.sevenTen.made) },
+    },
+  };
+}

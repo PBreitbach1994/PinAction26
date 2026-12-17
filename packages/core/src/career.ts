@@ -1,5 +1,5 @@
 import { addRoll, isGameComplete, newGame, pinsForNextBall, totalScore, type PlayerGame } from './scoring';
-import { getStyle, type BowlerStyle } from './bowler';
+import { getStyle, physicalGame, type BowlerStyle, type Release } from './bowler';
 import { hashSeed, seededRandom } from './random';
 
 /**
@@ -40,6 +40,8 @@ export interface CareerState {
   eventsWon: number;
   /** Highest tier entered so far. */
   bestTier: number;
+  /** The bowler's own measured release (from a sensor or tracker), if entered: their starting point. */
+  release?: Release | null;
 }
 
 export function newCareer(styleId: string, hand: 'right' | 'left'): CareerState {
@@ -108,19 +110,42 @@ export function spendPoints(state: CareerState, spend: Partial<Attributes>): Car
 /**
  * What the attributes do to the bowler's physical game: the style sets the
  * shape (rev rate, tilt, speed band), attributes scale it.
+ *
+ * With a measured release (the bowler's own numbers), that release is the
+ * starting point instead: at the starting attributes they throw exactly
+ * their own numbers, and Power and Revs grow from there.
  */
-export function careerBowler(state: Pick<CareerState, 'styleId' | 'attributes'>): BowlerStyle & { meterFallTime: number } {
+export function careerBowler(state: Pick<CareerState, 'styleId' | 'attributes' | 'release'>): BowlerStyle & { meterFallTime: number } {
   const style = getStyle(state.styleId);
   const a = state.attributes;
   const f = (v: number) => (v - 50) / 50; // -0.6 .. +0.98
-  return {
-    ...style,
-    revRate: Math.round(style.revRate * (1 + 0.25 * f(a.revs))),
-    speedRange: [style.speedRange[0], style.speedRange[1] + 2.5 * f(a.power)],
+  const common = {
     accuracy: style.accuracy * (1 + 0.45 * f(a.accuracy)),
     // 1.0 s is the normal fall time; high control slows it (easier).
     meterFallTime: 1 + 0.35 * f(a.control),
   };
+  if (state.release) {
+    const base = physicalGame({ styleId: state.styleId, release: state.release });
+    return {
+      ...style,
+      ...common,
+      revRate: Math.round(base.revRate * (1 + 0.25 * releaseGrowth(a.revs))),
+      speedRange: [base.speedRange[0], base.speedRange[1] + 2.5 * releaseGrowth(a.power)],
+      axisTilt: base.axisTilt,
+      defaultAim: { ...style.defaultAim, axisRotationDeg: base.axisRotationDeg },
+    };
+  }
+  return {
+    ...style,
+    ...common,
+    revRate: Math.round(style.revRate * (1 + 0.25 * f(a.revs))),
+    speedRange: [style.speedRange[0], style.speedRange[1] + 2.5 * f(a.power)],
+  };
+}
+
+/** Growth from a measured release: 0 at the starting attributes, up to +1.28 at the maximum. */
+export function releaseGrowth(attribute: number): number {
+  return (attribute - STARTING_ATTRIBUTES.revs) / 50;
 }
 
 // ---------------------------------------------------------------------------

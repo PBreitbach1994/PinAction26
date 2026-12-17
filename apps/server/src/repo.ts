@@ -246,7 +246,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
     let record = deviceRecord;
     let verified = false;
     if (input.throw && replayer) {
-      const why = implausibleThrow(input.throw, setups[next.playerIndex]);
+      const why = implausibleThrow(input.throw, setups[next.playerIndex], { career: !!game.career_entry_id });
       if (why) throw new HttpError(422, `Throw refused: ${why}`);
       // A career bowler throws only balls they own, as drilled and surfaced.
       if (game.career_entry_id) {

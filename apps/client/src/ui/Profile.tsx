@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'preact/hooks';
-import { BALLS, BOWLER_STYLES } from '@pinaction/core';
+import { BALLS, BOWLER_STYLES, HONORS } from '@pinaction/core';
 import { account } from '../net/account';
-import { api, type Stats } from '../net/api';
+import { api, type Honors, type Stats } from '../net/api';
 import { navigate } from './nav';
 
 export function Profile() {
   const a = account.value;
   const [stats, setStats] = useState<Stats | null>(null);
+  const [honors, setHonors] = useState<Honors | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState(a.status === 'signed-in' ? a.user.displayName : '');
   const [status, setStatus] = useState('');
 
   useEffect(() => {
     api.stats().then(setStats, (e: Error) => setError(e.message));
+    api.honors().then(setHonors, () => {});
   }, []);
 
   if (a.status !== 'signed-in') {
@@ -59,8 +61,21 @@ export function Profile() {
               <Stat label="Spares" value={stats.spares} />
               <Stat label="Open frames" value={stats.opens} />
               <Stat label="Splits made" value={`${stats.splitsConverted}/${stats.splits}`} />
+              {honors && (
+                <>
+                  <Stat label="Spare %" value={pct(honors.stats.sparePct)} />
+                  <Stat label="Single-pin %" value={pct(honors.stats.singlePinPct)} />
+                  <Stat label="Split conversion" value={pct(honors.stats.splitPct)} />
+                  <Stat label="Clean games" value={honors.stats.cleanGames} />
+                  <Stat label="200+ games" value={honors.stats.games200} />
+                  <Stat label="250+ games" value={honors.stats.games250} />
+                  <Stat label="Most strikes in a row" value={honors.stats.longestStreak} />
+                  <Stat label="7-10s made" value={`${honors.stats.sevenTen.made}/${honors.stats.sevenTen.left}`} />
+                </>
+              )}
             </div>
-            <h3>Last {stats.recent.length} games</h3>
+            {honors && <HonorRoll honors={honors.honors} />}
+            <h3>{stats.recent.length === 1 ? 'Last game' : `Last ${stats.recent.length} games`}</h3>
             <div class="recent-bars" aria-label="Recent scores">
               {[...stats.recent].reverse().map((g) => (
                 <div class="recent-bar" key={g.completedAt} title={`${g.score} on ${new Date(g.completedAt).toLocaleDateString()}`}>
@@ -130,5 +145,40 @@ function Stat({ label, value }: { label: string; value: string | number | null }
       <div class="stat-value">{value ?? '—'}</div>
       <div class="stat-label">{label}</div>
     </div>
+  );
+}
+
+const pct = (v: number | null) => (v === null ? '—' : `${v}%`);
+
+/** Honor scores first, then milestones, newest first within each. */
+function HonorRoll({ honors }: { honors: Honors['honors'] }) {
+  const of = (kind: 'honor' | 'milestone') => honors.filter((h) => HONORS[h.id].kind === kind);
+  const list = (items: Honors['honors']) => (
+    <ul class="honor-list">
+      {items.map((h) => (
+        <li class={`honor ${h.id}`} key={`${h.id}-${h.gameIds.join()}`}>
+          <span class="honor-score">{h.score}</span>
+          <span>
+            <b>{HONORS[h.id].name}</b>
+            <span class="muted small"> · {new Date(h.date).toLocaleDateString()}</span>
+            <div class="muted small">{HONORS[h.id].description}</div>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+  const top = of('honor');
+  const milestones = of('milestone');
+  return (
+    <>
+      <h3>Honor scores</h3>
+      {top.length ? list(top) : <p class="muted">None yet: 300 games, 299s, 11 in a row, 700 and 800 series and the 7-10 show up here.</p>}
+      {milestones.length > 0 && (
+        <>
+          <h3>Milestones</h3>
+          {list(milestones)}
+        </>
+      )}
+    </>
   );
 }

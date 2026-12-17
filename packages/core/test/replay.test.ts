@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   BOWLER_STYLES,
   careerBowler,
+  STARTING_ATTRIBUTES,
   implausibleThrow,
   invalidRelease,
   physicalGame,
@@ -201,5 +202,44 @@ describe('plausible throws', () => {
     expect(implausibleThrow({ ...t(0.7, 0), axisRotationDeg: 45 }, me)).toMatch(/rotation/);
     expect(invalidRelease(release)).toBeNull();
     expect(invalidRelease({ ...release, revRpm: 1200 })).toMatch(/revRpm/);
+  });
+});
+
+describe('career with your own release', () => {
+  const release = { speedMph: 17.2, revRpm: 405, axisTiltDeg: 18, axisRotationDeg: 60 };
+  it('starts from exactly your numbers, then Power and Revs grow from them', () => {
+    const start = careerBowler({ styleId: 'tweener', attributes: { ...STARTING_ATTRIBUTES }, release });
+    expect(start.revRate).toBe(405);
+    expect(start.axisTilt).toBe(18);
+    expect(start.defaultAim.axisRotationDeg).toBe(60);
+    expect(powerToSpeed(0.7, start.speedRange)).toBeCloseTo(17.2, 9);
+    const pro = careerBowler({ styleId: 'tweener', attributes: { accuracy: 99, power: 99, revs: 99, control: 99 }, release });
+    expect(pro.revRate).toBeGreaterThan(405);
+    expect(pro.speedRange[1]).toBeGreaterThan(start.speedRange[1]);
+    expect(pro.axisTilt).toBe(18);
+  });
+
+  it('the server accepts every throw a career bowler with a release can make, at any level, and nothing else', () => {
+    const me = { hand: 'right', styleId: 'tweener', release };
+    for (const level of [35, 60, 99]) {
+      const b = careerBowler({ styleId: 'tweener', attributes: { accuracy: level, power: level, revs: level, control: level }, release });
+      for (const power of [0, 1]) {
+        for (const timing of [-1, 0, 1]) {
+          const rel = releaseQuality(timing, b.accuracy);
+          const t: ThrowParams = {
+            ...TWEENER,
+            speedMph: powerToSpeed(power, b.speedRange),
+            revRpm: b.revRate * rel.revFactor,
+            axisTiltDeg: b.axisTilt,
+            axisRotationDeg: b.defaultAim.axisRotationDeg,
+            launchErrorDeg: rel.launchErrorDeg,
+          };
+          expect(implausibleThrow(t, me, { career: true }), `level ${level}`).toBeNull();
+        }
+      }
+    }
+    // Outside a career, the same release can't grow.
+    const pro = careerBowler({ styleId: 'tweener', attributes: { accuracy: 99, power: 99, revs: 99, control: 99 }, release });
+    expect(implausibleThrow({ ...TWEENER, speedMph: 17.2, revRpm: pro.revRate, axisTiltDeg: 18, axisRotationDeg: 60 }, me)).toMatch(/rpm/);
   });
 });

@@ -1408,3 +1408,52 @@ button.danger {
 .panel.aim .release {
   margin: 0.4rem 0 0;
 }
+
+.meter-normal {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.45);
+}
+.meter-power.live {
+  opacity: 0.75;
+}
+.meter-readout {
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.honor-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.honor {
+  display: grid;
+  grid-template-columns: 4rem 1fr;
+  gap: 0.7rem;
+  align-items: center;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-border);
+}
+.honor-score {
+  font-size: 1.35rem;
+  font-weight: 900;
+  text-align: center;
+  color: var(--cyan);
+}
+.honor.perfect {
+  border-color: var(--gold);
+  background: linear-gradient(90deg, rgba(249, 200, 14, 0.18), rgba(255, 255, 255, 0.04));
+}
+.honor.perfect .honor-score,
+.honor.series-800 .honor-score {
+  color: var(--gold);
+}

@@ -10,16 +10,19 @@ import {
   getBall,
   getEvent,
   getOilPattern,
+  invalidRelease,
   TIERS,
   xpForLevel,
   type Attribute,
   type BallSpec,
   type Layout,
+  type Release,
 } from '@pinaction/core';
 import { account } from '../net/account';
 import { api, type Career as CareerData, type OwnedBall } from '../net/api';
 import { BallWall } from './BallWall';
 import { GritPicker, LayoutPicker } from './Equipment';
+import { ReleaseEditor } from './ReleaseEditor';
 import { navigate } from './nav';
 
 type Tab = 'overview' | 'events' | 'bag' | 'shop';
@@ -146,7 +149,13 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
         />
       )}
 
-      {tab === 'overview' && <Overview career={career} onSpend={(pts) => act(() => api.spendPoints(pts))} />}
+      {tab === 'overview' && (
+        <Overview
+          career={career}
+          onSpend={(pts) => act(() => api.spendPoints(pts))}
+          onRelease={(r) => act(() => api.setCareerRelease(r), r ? 'Saved your numbers.' : "Using the style's numbers again.")}
+        />
+      )}
       {tab === 'events' && (
         <Events career={career} onEnter={(id) => act(() => api.enterEvent(id), 'Entered! Bowl your first game when you are ready.')} />
       )}
@@ -202,8 +211,19 @@ function StartCareer({ onStart }: { onStart: (styleId: string, hand: 'right' | '
   );
 }
 
-function Overview({ career, onSpend }: { career: CareerData; onSpend: (pts: Partial<Record<Attribute, number>>) => void }) {
+function Overview({
+  career,
+  onSpend,
+  onRelease,
+}: {
+  career: CareerData;
+  onSpend: (pts: Partial<Record<Attribute, number>>) => void;
+  onRelease: (r: Release | null) => void;
+}) {
   const s = career.state;
+  const [release, setRelease] = useState<Release | null>(s.release ?? null);
+  const changed = JSON.stringify(release) !== JSON.stringify(s.release ?? null);
+  const midGame = !!career.entry?.gameInProgress;
   const [plan, setPlan] = useState<Partial<Record<Attribute, number>>>({});
   const planned = Object.values(plan).reduce((x, y) => x + (y ?? 0), 0);
   const left = s.unspentPoints - planned;
@@ -255,6 +275,19 @@ function Overview({ career, onSpend }: { career: CareerData; onSpend: (pts: Part
           }}
         >
           Spend {planned} point{planned === 1 ? '' : 's'}
+        </button>
+      )}
+      <h3>Your release</h3>
+      <p class="muted small">
+        Your own numbers from a sensor or tracker (Storm Sensor, Specto...). They are your starting point: Power and Revs grow from them as
+        you level up. Now: {Math.round(career.bowler.revRate)} rpm, tilt {career.bowler.axisTilt}°, rotation{' '}
+        {career.bowler.defaultAim.axisRotationDeg}°.
+      </p>
+      <ReleaseEditor release={release} styleId={s.styleId} onChange={setRelease} />
+      {midGame && <p class="muted small">Finish your event game in progress to change these.</p>}
+      {changed && (
+        <button class="primary" disabled={midGame || (!!release && !!invalidRelease(release))} onClick={() => onRelease(release)}>
+          Save my numbers
         </button>
       )}
       <h3>Record</h3>

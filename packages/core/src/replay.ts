@@ -1,7 +1,7 @@
 import { getBall } from './balls';
 import { getStyle, physicalGame, type Release } from './bowler';
 import { releaseQuality } from './meter';
-import { ATTRIBUTE_MAX, ATTRIBUTE_MIN } from './career';
+import { ATTRIBUTE_MAX, ATTRIBUTE_MIN, releaseGrowth } from './career';
 import { laneSurfaceForLane, LANE_SURFACES, type LaneSurface } from './contact';
 import { cloneOilGrid } from './oil';
 import { toShotRecord, type Match, type ShotRecord } from './session';
@@ -51,13 +51,17 @@ export function replayNextBall(R: Rapier, match: Match, lane: number, t: ThrowPa
  * those formulas can produce (for career bowlers, with the best possible
  * attributes). Returns a reason, or null.
  */
-export function implausibleThrow(t: ThrowParams, player: { hand: string; styleId: string; release?: Release | null }): string | null {
+export function implausibleThrow(
+  t: ThrowParams,
+  player: { hand: string; styleId: string; release?: Release | null },
+  opts: { career?: boolean } = {},
+): string | null {
   const finite = [t.laydownBoard, t.targetBoard, t.speedMph, t.revRpm, t.axisRotationDeg, t.axisTiltDeg, t.launchErrorDeg];
   if (!finite.every(Number.isFinite)) return 'throw has a missing or invalid number';
   if (t.hand !== player.hand) return 'wrong hand';
   if (getBall(t.ballId).id !== t.ballId) return 'unknown ball';
   if (t.laydownBoard < 1 || t.laydownBoard > 39 || t.targetBoard < -5 || t.targetBoard > 45) return 'aim is off the lane';
-  const l = throwLimits(player);
+  const l = throwLimits(player, opts);
   const eps = 1e-6;
   if (t.speedMph < l.speed[0] - eps || t.speedMph > l.speed[1] + eps)
     return `speed ${t.speedMph.toFixed(1)} mph is outside this bowler's range`;
@@ -74,13 +78,16 @@ export function implausibleThrow(t: ThrowParams, player: { hand: string; styleId
  * its revs). With a style, career attributes run from 20 to 99 (factor -0.6
  * .. +0.98). A miss is at most 4 timing windows.
  */
-export function throwLimits(player: { styleId: string; release?: Release | null }) {
+export function throwLimits(player: { styleId: string; release?: Release | null }, opts: { career?: boolean } = {}) {
   const g = physicalGame(player);
   const launchError = releaseQuality(1e9, 1).launchErrorDeg;
   if (player.release) {
+    // A career bowler's Power and Revs grow from their release (careerBowler).
+    const top = opts.career ? releaseGrowth(ATTRIBUTE_MAX) : 0;
+    const bottom = opts.career ? Math.min(0, releaseGrowth(ATTRIBUTE_MIN)) : 0;
     return {
-      speed: g.speedRange,
-      revs: [g.revRate * 0.7, g.revRate] as [number, number],
+      speed: [g.speedRange[0], g.speedRange[1] + 2.5 * top] as [number, number],
+      revs: [Math.round(g.revRate * (1 + 0.25 * bottom)) * 0.7, Math.round(g.revRate * (1 + 0.25 * top))] as [number, number],
       axisTilt: g.axisTilt,
       axisRotation: g.axisRotationDeg,
       launchError,

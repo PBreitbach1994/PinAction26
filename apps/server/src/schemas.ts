@@ -184,3 +184,5 @@ export const createTournamentSchema = z.object({ name: name(40), patternId, hand
 export const matchParams = z.object({ id: z.uuid(), matchId: z.uuid() });
 
 export const walkoverSchema = z.object({ winner: z.union([z.literal(1), z.literal(2)]) }).strict();
+
+export const careerReleaseSchema = z.object({ release: releaseSchema.nullable() }).strict();

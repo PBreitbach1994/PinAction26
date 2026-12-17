@@ -6,6 +6,7 @@ import * as tournaments from './tournaments';
 import { LiveRooms } from './live';
 import { inlineReplayer, type Replayer } from './replayer';
 import { onlineTodo } from './todo';
+import { honorsAndStats } from './honors';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
 import type { Pool } from './db';
@@ -20,6 +21,7 @@ import {
   createLeagueSchema,
   createTournamentSchema,
   matchParams,
+  careerReleaseSchema,
   walkoverSchema,
   duelGameSchema,
   buyBallSchema,
@@ -171,6 +173,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return { stats: await userStats(opts.pool, user.id) };
   });
 
+  app.get('/api/me/honors', async (req) => {
+    const user = await requireUser(req);
+    return honorsAndStats(opts.pool, user.id);
+  });
+
   app.post('/api/games', async (req, reply) => {
     const user = await requireUser(req);
     const body = createGameSchema.parse(req.body);
@@ -213,6 +220,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const body = startCareerSchema.parse(req.body);
     await career.startCareer(opts.pool, user.id, body.styleId, body.hand);
     return reply.status(201).send(await career.getCareer(opts.pool, user.id, user.displayName));
+  });
+
+  app.put('/api/career/release', async (req) => {
+    const user = await requireUser(req);
+    await career.setRelease(opts.pool, user.id, careerReleaseSchema.parse(req.body).release);
+    return career.getCareer(opts.pool, user.id, user.displayName);
   });
 
   app.post('/api/career/points', async (req) => {
