@@ -28,3 +28,7 @@ Decisions so far:
 - Ball "breakdown" over a season and oil absorption.
 
 ## Known issues and tuning work
+
+- Ball motion is checked against published USBC figures, not yet against
+  real tracker shots: a few dozen shots from a Specto (or similar) would let
+  `scripts/calibrate.ts` fit the friction constants to real lanes.

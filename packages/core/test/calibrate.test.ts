@@ -76,3 +76,50 @@ s2,left,house-plastic,,,,,wood,15,200,20,30,20,20,,,19,,`;
     expect(() => parseShotsCsv(csv.replace(',17.2,', ',fast,'))).toThrow(/not a number/);
   });
 });
+
+describe('reading tracker files', () => {
+  it("understands Specto's metric names, km/h, semicolons and quotes, and reports the mapping", async () => {
+    // Column names as Kegel Specto labels its readings (https://spectobowling.com/specto-terms).
+    // Specto doesn't publish an export format; this is the vocabulary, not a real export.
+    const csv = [
+      'Shot;Hand;Ball;Launch Speed (km/h);Rev Rate;Laydown Point;Arrows;Breakpoint Board;Breakpoint Distance;Entry Board;Impact Angle;Entry Speed (km/h)',
+      '"1, practice";Right;storm-ion-max;28.2;340;15;10;7;41;17.5;5.2;23.5',
+    ].join('\n');
+    const { parseShotsCsvWithMapping } = await import('../src/calibrate');
+    const { shots, mapping } = parseShotsCsvWithMapping(csv, { axis_rotation: 45, axis_tilt: 14 });
+    expect(shots).toHaveLength(1);
+    const s = shots[0];
+    expect(s.id).toBe('1, practice');
+    expect(s.speedMph).toBeCloseTo(28.2 * 0.621371, 6);
+    expect(s).toMatchObject({
+      hand: 'right',
+      ballId: 'storm-ion-max',
+      revRpm: 340,
+      laydownBoard: 15,
+      arrowsBoard: 10,
+      axisRotationDeg: 45,
+      axisTiltDeg: 14,
+    });
+    expect(s.observed).toMatchObject({ breakpointBoard: 7, breakpointFt: 41, boardAtPins: 17.5, entryAngleDeg: 5.2 });
+    expect(s.observed.impactSpeedMph).toBeCloseTo(23.5 * 0.621371, 6);
+    expect(mapping.find((m) => m.field === 'speed_mph')).toEqual({
+      field: 'speed_mph',
+      header: 'Launch Speed (km/h)',
+      converted: 'km/h to mph',
+    });
+    expect(mapping.find((m) => m.field === 'entry_angle')?.header).toBe('Impact Angle');
+  });
+
+  it('says what is missing (Specto has no axis rotation or tilt) instead of guessing', () => {
+    const csv = 'Launch Speed,Rev Rate,Laydown Point,Arrows\n17,350,15,10';
+    expect(() => parseShotsCsv(csv)).toThrow(/axis_rotation is required.*Specto does not measure/);
+    expect(parseShotsCsv(csv, { axis_rotation: 40, axis_tilt: 12 })[0]).toMatchObject({
+      speedMph: 17,
+      axisRotationDeg: 40,
+      axisTiltDeg: 12,
+    });
+    expect(() => parseShotsCsv('Launch Speed,Rev Rate,Laydown Point,Arrows,Axis Rotation,Axis Tilt\nfast,350,15,10,45,14')).toThrow(
+      /not a number/,
+    );
+  });
+});

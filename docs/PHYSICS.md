@@ -89,14 +89,30 @@ few microns thick that moves, evaporates and soaks into covers differently
 from ball to ball. What is reachable is _measurably close_:
 
 1. Record real shots with a ball-tracking system (Kegel Specto or similar):
-   speed, revs, axis rotation and tilt, board at the foul line and at the
-   arrows, breakpoint, board at the pins, entry angle and speed at the pins.
-   Note the ball, its layout and surface, the oil pattern and lane surface.
-2. Put them in a CSV (`docs/calibration-template.csv`).
-3. Run `npx tsx packages/core/scripts/calibrate.ts shots.csv`. It fits the
-   constants above to the shots and prints each shot's error before and
-   after. Adopt the fitted values in `contact.ts`, then re-run
+   speed, revs, board at the foul line and at the arrows, breakpoint, board
+   at the pins, entry angle and speed at the pins. Note the ball, its layout
+   and surface, the oil pattern and lane surface.
+2. Put them in a CSV. Our template is `docs/calibration-template.csv`, but
+   the importer also understands the metric names Specto uses for its
+   readings (Launch Speed, Rev Rate, Laydown Point, Arrows, Breakpoint
+   Board, Breakpoint Distance, Entry Board, Impact Angle, Entry Speed), in
+   any order, comma, semicolon or tab separated, in mph or km/h (from the
+   header, e.g. "Launch Speed (km/h)"). No tracker publishes a file export
+   format, so the script prints which column it read each field from.
+   Specto reads the entry board at 59.5 ft; we compare it with the board at
+   the head pin (60 ft).
+3. Run `npx tsx packages/core/scripts/calibrate.ts shots.csv`. Fields the
+   file lacks can be given on the command line; Specto doesn't measure axis
+   rotation or tilt, so for example `--axis-rotation 45 --axis-tilt 14`. It
+   fits the constants above to the shots and prints each shot's error
+   before and after. Adopt the fitted values in `contact.ts`, then re-run
    `scripts/ratings.ts` and the tests.
+
+Until real shots are available, the model is checked against published
+measurements instead: USBC's ramp throw (17 mph, 250 rpm) reaches the pins
+at about 14 mph rolling at about 550 rpm, as USBC reports; a tweener's
+pocket line enters at 3-7°, USBC's range from league bowlers to elite
+professionals; and pin carry follows USBC's ramp data (above).
 
 The fitter is checked by a self-test (`calibrate.test.ts`): shots generated
 from secretly changed constants are fitted from the defaults, and the hidden

@@ -167,39 +167,140 @@ export function fit(R: Rapier, shots: MeasuredShot[], opts: { iterations?: numbe
 }
 
 /**
- * Reads shots from CSV with a header row. Columns: id, hand, ball, pin_to_pap,
- * drill_angle, grit, pattern, lane_surface, speed_mph, rev_rpm,
- * axis_rotation, axis_tilt, laydown_board, arrows_board, and any of
- * breakpoint_board, breakpoint_ft, board_at_pins, entry_angle, speed_at_pins.
- * Empty cells are fine.
+ * Column names the importer understands. Headers are matched ignoring case,
+ * spaces and punctuation, and a unit in the header ("Launch Speed (km/h)")
+ * is converted. Besides our own template (docs/calibration-template.csv)
+ * it accepts the metric names Kegel Specto documents for its readings
+ * (https://spectobowling.com/specto-terms). No tracker documents a file
+ * export format, so check the mapping report the script prints the first
+ * time you use a new tracker's file.
  */
-export function parseShotsCsv(text: string): MeasuredShot[] {
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'));
-  const header = lines[0].split(',').map((h) => h.trim().toLowerCase());
-  const col = (row: string[], name: string) => {
-    const i = header.indexOf(name);
-    const v = i >= 0 ? row[i]?.trim() : '';
-    return v === '' || v === undefined ? undefined : v;
+export const COLUMN_ALIASES: Record<string, string[]> = {
+  id: ['id', 'shot', 'shotid', 'shotnumber', 'shotno'],
+  hand: ['hand', 'handedness'],
+  ball: ['ball', 'ballid'],
+  pin_to_pap: ['pintopap', 'pintopapin'],
+  drill_angle: ['drillangle'],
+  grit: ['grit', 'surface', 'surfacegrit'],
+  pattern: ['pattern', 'oilpattern'],
+  lane_surface: ['lanesurface'],
+  speed_mph: ['speedmph', 'launchspeed', 'releasespeed', 'speedatfoulline', 'speed'],
+  rev_rpm: ['revrpm', 'revrate', 'revs', 'rpm'],
+  axis_rotation: ['axisrotation'],
+  axis_tilt: ['axistilt'],
+  laydown_board: ['laydownboard', 'laydownpoint', 'laydown', 'foulline', 'foullineboard'],
+  arrows_board: ['arrowsboard', 'arrows', 'boardatarrows'],
+  breakpoint_board: ['breakpointboard', 'breakpoint'],
+  breakpoint_ft: ['breakpointft', 'breakpointdistance'],
+  board_at_pins: ['boardatpins', 'entryboard'],
+  entry_angle: ['entryangle', 'impactangle'],
+  speed_at_pins: ['speedatpins', 'entryspeed', 'impactspeed', 'pindeckspeed'],
+};
+
+/** Values for columns a tracker doesn't record (Specto has no axis rotation or tilt). */
+export type ShotDefaults = Partial<Record<'axis_rotation' | 'axis_tilt' | 'pattern' | 'ball' | 'hand' | 'lane_surface', string | number>>;
+
+/** Splits CSV text into rows: commas, semicolons or tabs, with "quoted, fields". */
+function readCsv(text: string): string[][] {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
+  if (!lines.length) return [];
+  const delim = [',', ';', '\t'].map((d) => [d, lines[0].split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0];
+  return lines.map((line) => {
+    const out: string[] = [];
+    let cur = '';
+    let quoted = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (quoted) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else if (ch === '"') quoted = false;
+        else cur += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === delim) {
+        out.push(cur.trim());
+        cur = '';
+      } else cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+  });
+}
+
+const squash = (h: string) => h.toLowerCase().replace(/[^a-z0-9]/g, '');
+const KMH_TO_MPH = 0.621371;
+
+/** Which column each field came from, for the report. */
+export interface ColumnMapping {
+  field: string;
+  header: string;
+  converted?: string;
+}
+
+/**
+ * Reads shots from CSV with a header row. Fields (see COLUMN_ALIASES for the
+ * names accepted): id, hand, ball, pin_to_pap, drill_angle, grit, pattern,
+ * lane_surface, speed_mph, rev_rpm, axis_rotation, axis_tilt, laydown_board,
+ * arrows_board, and any of breakpoint_board, breakpoint_ft, board_at_pins,
+ * entry_angle, speed_at_pins. Empty cells are fine. `defaults` fill fields
+ * the file doesn't have.
+ */
+export function parseShotsCsv(text: string, defaults: ShotDefaults = {}): MeasuredShot[] {
+  return parseShotsCsvWithMapping(text, defaults).shots;
+}
+
+export function parseShotsCsvWithMapping(text: string, defaults: ShotDefaults = {}): { shots: MeasuredShot[]; mapping: ColumnMapping[] } {
+  const rows = readCsv(text);
+  if (!rows.length) return { shots: [], mapping: [] };
+  const headers = rows[0];
+  const mapping: ColumnMapping[] = [];
+  const index: Record<string, { i: number; scale: number }> = {};
+  for (const [field, aliases] of Object.entries(COLUMN_ALIASES)) {
+    // Prefer the most specific alias: try them in order against every header.
+    let found = -1;
+    for (const alias of aliases) {
+      found = headers.findIndex((h, i) => {
+        const base = squash(h.replace(/\(.*?\)|\[.*?\]/g, ''));
+        return base === alias && !Object.values(index).some((x) => x.i === i);
+      });
+      if (found >= 0) break;
+    }
+    if (found < 0) continue;
+    const h = headers[found];
+    const kmh = /km\s*\/?\s*h|kph/i.test(h);
+    index[field] = { i: found, scale: kmh ? KMH_TO_MPH : 1 };
+    mapping.push({ field, header: h, ...(kmh ? { converted: 'km/h to mph' } : {}) });
+  }
+  const col = (row: string[], name: string): string | undefined => {
+    const c = index[name];
+    const v = c ? row[c.i]?.trim() : undefined;
+    if (v !== undefined && v !== '') return v;
+    const d = defaults[name as keyof ShotDefaults];
+    return d === undefined ? undefined : String(d);
   };
   const num = (row: string[], name: string) => {
     const v = col(row, name);
     if (v === undefined) return undefined;
-    const n = Number(v);
-    if (!Number.isFinite(n)) throw new Error(`Column ${name}: "${v}" is not a number`);
-    return n;
+    const n = Number(v.replace(/[^\d.eE+-]/g, ''));
+    if (!Number.isFinite(n) || !/\d/.test(v)) throw new Error(`Column ${name}: "${v}" is not a number`);
+    return n * (index[name] && row[index[name].i]?.trim() ? index[name].scale : 1);
   };
-  const need = (row: string[], name: string) => {
+  const need = (row: string[], name: string, rowNo: number) => {
     const v = num(row, name);
-    if (v === undefined) throw new Error(`Column ${name} is required`);
+    if (v === undefined)
+      throw new Error(
+        `Row ${rowNo}: ${name} is required. The file has no such column` +
+          (name.startsWith('axis')
+            ? ' (Specto does not measure axis rotation or tilt): pass it as a default, e.g. --axis-rotation 45'
+            : ''),
+      );
     return v;
   };
-  return lines.slice(1).map((line, i) => {
-    const row = line.split(',');
+  const shots = rows.slice(1).map((row, i) => {
+    const rowNo = i + 2;
     const ballId = col(row, 'ball') ?? 'hybrid-benchmark';
-    if (getBall(ballId).id !== ballId) throw new Error(`Row ${i + 2}: unknown ball "${ballId}"`);
+    if (getBall(ballId).id !== ballId) throw new Error(`Row ${rowNo}: unknown ball "${ballId}"`);
     const pin = num(row, 'pin_to_pap');
     const angle = num(row, 'drill_angle');
     const observed: MeasuredShot['observed'] = {};
@@ -212,25 +313,27 @@ export function parseShotsCsv(text: string): MeasuredShot[] {
     o('boardAtPins', 'board_at_pins');
     o('entryAngleDeg', 'entry_angle');
     o('impactSpeedMph', 'speed_at_pins');
-    const hand = (col(row, 'hand') ?? 'right').toLowerCase();
-    if (hand !== 'right' && hand !== 'left') throw new Error(`Row ${i + 2}: hand must be right or left`);
+    const hand = (col(row, 'hand') ?? 'right').toLowerCase().replace(/[^a-z]/g, '');
+    const h = hand.startsWith('l') ? 'left' : hand.startsWith('r') ? 'right' : null;
+    if (!h) throw new Error(`Row ${rowNo}: hand must be right or left`);
     const surface = (col(row, 'lane_surface') ?? 'synthetic').toLowerCase();
-    if (surface !== 'synthetic' && surface !== 'wood') throw new Error(`Row ${i + 2}: lane_surface must be synthetic or wood`);
+    if (surface !== 'synthetic' && surface !== 'wood') throw new Error(`Row ${rowNo}: lane_surface must be synthetic or wood`);
     return {
       id: col(row, 'id') ?? `shot ${i + 1}`,
-      hand,
+      hand: h,
       ballId,
       layout: pin !== undefined && angle !== undefined ? { pinToPapIn: pin, drillAngleDeg: angle } : undefined,
       grit: num(row, 'grit'),
       patternId: col(row, 'pattern') ?? 'house-40',
       laneSurface: surface,
-      speedMph: need(row, 'speed_mph'),
-      revRpm: need(row, 'rev_rpm'),
-      axisRotationDeg: need(row, 'axis_rotation'),
-      axisTiltDeg: need(row, 'axis_tilt'),
-      laydownBoard: need(row, 'laydown_board'),
-      arrowsBoard: need(row, 'arrows_board'),
+      speedMph: need(row, 'speed_mph', rowNo),
+      revRpm: need(row, 'rev_rpm', rowNo),
+      axisRotationDeg: need(row, 'axis_rotation', rowNo),
+      axisTiltDeg: need(row, 'axis_tilt', rowNo),
+      laydownBoard: need(row, 'laydown_board', rowNo),
+      arrowsBoard: need(row, 'arrows_board', rowNo),
       observed,
-    };
+    } satisfies MeasuredShot;
   });
+  return { shots, mapping };
 }

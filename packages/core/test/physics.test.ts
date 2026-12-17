@@ -110,8 +110,38 @@ describe('lines and pin carry', () => {
     const a = line!.analysis;
     expect(a.breakpointFt).toBeGreaterThan(30);
     expect(a.breakpointFt).toBeLessThan(46);
+    // USBC: "a league bowler in the 180-200 average range may achieve about a
+    // 3-4 degrees entry angle. Elite professionals would be at 5-7 degrees."
+    // (2020 String Pinsetter Research Report)
     expect(a.entryAngleDeg).toBeGreaterThan(3);
     expect(a.entryAngleDeg).toBeLessThan(7);
+  });
+
+  it("USBC's ramp throw: 17 mph and 250 rpm at release reaches the pins at ~14 mph, rolling at ~550 rpm", async () => {
+    // USBC 2020 String Pinsetter Research Report: "approximately 17 mph and
+    // 250 rpm... the ball slows to about 14 mph at the pins... rotation rate
+    // to pick up to about 550 rpm at the pins."
+    for (const axisRotationDeg of [0, 30]) {
+      const sim = await makeSim();
+      const a = sim.simulateToPins({
+        ...TWEENER,
+        laydownBoard: 20,
+        targetBoard: 20,
+        speedMph: 17,
+        revRpm: 250,
+        axisRotationDeg,
+        axisTiltDeg: 10,
+      });
+      expect(a.impactSpeedMph).toBeGreaterThan(13.3);
+      expect(a.impactSpeedMph).toBeLessThan(14.7);
+      // In a full roll before the pins, so its spin matches its speed: v / (2 pi r) per second.
+      expect(a.rollFt).not.toBeNull();
+      expect(a.rollFt!).toBeLessThan(60);
+      const rpm = ((a.impactSpeedMph * 0.44704) / (2 * Math.PI * 4.25 * 0.0254)) * 60;
+      expect(rpm).toBeGreaterThan(520);
+      expect(rpm).toBeLessThan(580);
+      sim.dispose();
+    }
   });
 
   it('pocket hits at a good angle strike most of the time', async () => {
