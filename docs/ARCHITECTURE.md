@@ -44,16 +44,17 @@ apps/client  ──uses──▶  packages/core  ◀──uses──  apps/serve
 
 ## Client (`apps/client/src`)
 
-| Module                 | Responsibility                                                                |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `main.tsx`             | Boot: load physics, create scene and controller, run the frame loop, keyboard |
-| `game/controller.ts`   | Runs a game; the only writer of game signals                                  |
-| `game/celebrations.ts` | Headline and crowd intensity for shot events                                  |
-| `render/laneScene.ts`  | three.js scene: lane, pins, ball, aim line, trail, oil overlay, camera        |
-| `render/textures.ts`   | Procedurally drawn textures (no image assets)                                 |
-| `ui/*`                 | Preact components: menu, setup, HUD, scoreboard, meter, results               |
-| `audio.ts`             | Synthesised sound effects                                                     |
-| `settings.ts`          | Settings saved in the browser (`localStorage`)                                |
+| Module                                       | Responsibility                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------------- |
+| `main.tsx`                                   | Boot: load physics, create scene and controller, run the frame loop, keyboard |
+| `game/controller.ts`                         | Runs a game; the only writer of game signals                                  |
+| `game/celebrations.ts`                       | Headline and crowd intensity for shot events                                  |
+| `render/laneScene.ts`                        | three.js scene: lane, pins, ball, aim line, trail, oil overlay, camera        |
+| `render/textures.ts`                         | Procedurally drawn textures (no image assets)                                 |
+| `render/centers.ts`, `render/centerScene.ts` | The bowling centers: themes, drawn textures, and the room built from them     |
+| `ui/*`                                       | Preact components: menu, setup, HUD, scoreboard, meter, results               |
+| `audio.ts`                                   | Synthesised sound effects                                                     |
+| `settings.ts`                                | Settings saved in the browser (`localStorage`)                                |
 
 ## Server (`apps/server/src`)
 

@@ -10,6 +10,16 @@
 | **6. Online multiplayer**        | Live rooms (up to four bowlers, each on their own device) and duels ("bowl now, compare later"); scores computed by the server                                                                            | ✅ Done |
 | **7. Leagues and tournaments**   | Weekly handicap leagues (round-robin, 2+1 points, standings) and knockout tournaments (seeded by average, byes, optional handicap, walkovers); season results and champions; menu badge for games to bowl | ✅ Done |
 
+Since the phases:
+
+- Server replays every throw with deterministic physics; pin carry
+  calibrated against USBC ramp data; oil carry-down reworked.
+- Bowlers can enter their own measured release (speed, revs, tilt,
+  rotation from a Storm Sensor, Specto...); there is no per-shot hook
+  control: hook comes from the ball and the line.
+- Choose the layout when buying a ball.
+- Five bowling centers (visual), chosen in Play; career events at their own.
+
 Decisions so far:
 
 - Login: Cloudflare Access with email one-time PIN (same as other apps).
