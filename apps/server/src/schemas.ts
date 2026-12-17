@@ -1,0 +1,119 @@
+import { z } from 'zod';
+import { BALLS, BOWLER_STYLES, OIL_PATTERNS } from '@pinaction/core';
+
+const ids = <T extends { id: string }>(list: T[]) => list.map((x) => x.id) as [string, ...string[]];
+
+/** Printable, trimmed, no control characters. */
+const name = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((s) => !/\p{Cc}/u.test(s), 'must not contain control characters');
+
+export const styleId = z.enum(ids(BOWLER_STYLES));
+export const ballId = z.enum(ids(BALLS));
+export const patternId = z.enum(ids(OIL_PATTERNS));
+export const hand = z.enum(['right', 'left']);
+
+export const preferencesSchema = z
+  .object({
+    styleId: styleId.optional(),
+    hand: hand.optional(),
+    ballId: ballId.optional(),
+  })
+  .strict();
+
+export const updateMeSchema = z
+  .object({
+    displayName: name(24).optional(),
+    preferences: preferencesSchema.optional(),
+  })
+  .strict();
+
+export const playerSchema = z
+  .object({
+    name: name(16),
+    styleId,
+    hand,
+    ballId,
+    bumpers: z.boolean(),
+    /** This bowler is the signed-in user (their stats count). */
+    isMe: z.boolean().default(false),
+  })
+  .strict();
+
+export const createGameSchema = z
+  .object({
+    patternId,
+    players: z.array(playerSchema).min(1).max(4),
+  })
+  .strict()
+  .refine((g) => g.players.filter((p) => p.isMe).length <= 1, 'only one bowler can be you');
+
+const point = z.object({ x: z.number().finite(), z: z.number().finite() }).strict();
+
+export const shotRecordSchema = z
+  .object({
+    standing: z.array(z.number().int().min(1).max(10)).max(10),
+    placements: z.array(point.extend({ num: z.number().int().min(1).max(10) }).strict()).max(10),
+    gutter: z.boolean(),
+    track: z.array(point).max(60),
+  })
+  .strict();
+
+const finite = z.number().finite();
+
+/** The full delivery, kept for replays and later verification. */
+export const throwSchema = z
+  .object({
+    hand,
+    ballId,
+    laydownBoard: finite.min(0).max(40),
+    targetBoard: finite.min(0).max(40),
+    speedMph: finite.min(0).max(40),
+    revRpm: finite.min(0).max(1000),
+    axisRotationDeg: finite.min(0).max(90),
+    axisTiltDeg: finite.min(0).max(90),
+    launchErrorDeg: finite.min(-10).max(10),
+  })
+  .strict();
+
+export const analysisSchema = z.record(z.string(), z.union([z.number(), z.boolean(), z.null()]));
+
+export const addRollSchema = z
+  .object({
+    /** 0-based position of this ball in the game; makes retries safe. */
+    seq: z.number().int().min(0).max(200),
+    record: shotRecordSchema,
+    throw: throwSchema.optional(),
+    analysis: analysisSchema.optional(),
+  })
+  .strict();
+
+export const listGamesSchema = z.object({
+  status: z.enum(['in_progress', 'complete', 'abandoned']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  /** Return games created before this time (for paging). */
+  before: z.iso.datetime({ offset: true }).optional(),
+});
+
+export const gameIdSchema = z.object({ id: z.uuid() });
+
+const email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.email({ message: 'not a valid email address' }).max(254));
+
+export const addMembersSchema = z
+  .object({
+    emails: z.array(email).min(1).max(200),
+    admin: z.boolean().default(false),
+    note: name(80).optional(),
+  })
+  .strict();
+
+export const memberParamsSchema = z.object({ email });
+export const setAdminSchema = z.object({ admin: z.boolean() }).strict();
