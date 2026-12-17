@@ -1274,3 +1274,102 @@ button.danger {
 .duel-result.lost {
   color: var(--bad);
 }
+
+/* Leagues and tournaments */
+.new-league,
+.tournaments form {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.league-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.league-table th,
+.league-table td {
+  padding: 0.35rem 0.3rem;
+  text-align: center;
+  border-bottom: 1px solid var(--panel-border);
+}
+.league-table td:nth-child(2),
+.league-table th:nth-child(2) {
+  text-align: left;
+}
+.league-table tr.you,
+.pairings li.you {
+  color: var(--cyan);
+  font-weight: 700;
+}
+.pairings {
+  padding-left: 1.1rem;
+}
+.league-week {
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius);
+  background: rgba(45, 226, 230, 0.08);
+  border: 1px solid rgba(45, 226, 230, 0.25);
+  margin: 0.6rem 0;
+}
+.champion {
+  color: var(--gold);
+  font-weight: 800;
+  font-size: 1.15rem;
+}
+.bracket {
+  display: flex;
+  gap: 0.8rem;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+}
+.bracket-round {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  flex: 0 0 9.5rem;
+}
+.bracket-matches {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 0.6rem;
+}
+.bracket-round h4 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.bracket-match {
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  background: rgba(255, 255, 255, 0.05);
+}
+.bracket-match.mine {
+  border-color: var(--cyan);
+}
+.bracket-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.9rem;
+}
+.bracket-line + .bracket-line {
+  border-top: 1px solid var(--panel-border);
+}
+.bracket-line.won {
+  color: var(--gold);
+  font-weight: 700;
+}
+.bracket-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bracket-line small {
+  color: var(--muted);
+}

@@ -23,18 +23,24 @@ apps/client  ──uses──▶  packages/core  ◀──uses──  apps/serve
 
 ## Core (`packages/core/src`)
 
-| Module       | Responsibility                                                             |
-| ------------ | -------------------------------------------------------------------------- |
-| `lane.ts`    | USBC lane and pin dimensions, board numbering                              |
-| `oil.ts`     | Oil patterns, friction from oil depth, breakdown and carry-down            |
-| `balls.ts`   | Ball specs and how they grip the lane                                      |
-| `bowler.ts`  | Bowling styles: rev rate, axis tilt, speed range, accuracy, default line   |
-| `throw.ts`   | Converts a throw into the ball's starting position, velocity and spin      |
-| `sim.ts`     | `LaneSim`: Rapier world, ball friction model, pins, gutters, shot analysis |
-| `lines.ts`   | Finds the target that hits the pocket (used by the coach)                  |
-| `scoring.ts` | Ten-pin scoring, marks, splits, game stats                                 |
-| `session.ts` | `Match`: turns, racks between balls, shot events                           |
-| `meter.ts`   | The three-click timing meter and release quality                           |
+| Module                          | Responsibility                                                                                                    |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `lane.ts`                       | USBC lane and pin dimensions, board numbering                                                                     |
+| `oil.ts`                        | Oil patterns, friction from oil depth, breakdown and carry-down                                                   |
+| `balls.ts`                      | Ball specs and how they grip the lane                                                                             |
+| `bowler.ts`                     | Bowling styles: rev rate, axis tilt, speed range, accuracy, default line                                          |
+| `throw.ts`                      | Converts a throw into the ball's starting position, velocity and spin                                             |
+| `sim.ts`                        | `LaneSim`: Rapier world, ball friction model, pins, gutters, shot analysis                                        |
+| `lines.ts`                      | Finds the target that hits the pocket (used by the coach)                                                         |
+| `scoring.ts`                    | Ten-pin scoring, marks, splits, game stats                                                                        |
+| `session.ts`                    | `Match`: turns, racks between balls, shot events                                                                  |
+| `meter.ts`                      | The three-click timing meter and release quality                                                                  |
+| `ballDynamics.ts`, `contact.ts` | Physics v2: the ball as a rigid body with a real inertia tensor, surface oil and lane friction (see `PHYSICS.md`) |
+| `topography.ts`                 | Per-lane tilt and crown                                                                                           |
+| `career.ts`                     | Career tiers, events, XP, attributes, simulated opponents                                                         |
+| `challenges.ts`                 | Challenge definitions and scoring, the daily challenge                                                            |
+| `league.ts`                     | Handicap, round-robin pairings, league points, tournament brackets                                                |
+| `calibrate.ts`                  | Fits physics constants to measured shots                                                                          |
 
 ## Client (`apps/client/src`)
 
@@ -51,15 +57,21 @@ apps/client  ──uses──▶  packages/core  ◀──uses──  apps/serve
 
 ## Server (`apps/server/src`)
 
-| Module          | Responsibility                                                       |
-| --------------- | -------------------------------------------------------------------- |
-| `main.ts`       | Config, database migration (retries while PostgreSQL starts), listen |
-| `config.ts`     | Environment variables, validated; refuses dev sign-in in production  |
-| `auth.ts`       | Verifies Cloudflare Access JWTs (signature, issuer, audience)        |
-| `members.ts`    | Player list and admins                                               |
-| `repo.ts`       | Users, games, balls, stats (SQL)                                     |
-| `app.ts`        | HTTP routes                                                          |
-| `migrations.ts` | Schema, applied in order and recorded                                |
+| Module                       | Responsibility                                                       |
+| ---------------------------- | -------------------------------------------------------------------- |
+| `main.ts`                    | Config, database migration (retries while PostgreSQL starts), listen |
+| `config.ts`                  | Environment variables, validated; refuses dev sign-in in production  |
+| `auth.ts`                    | Verifies Cloudflare Access JWTs (signature, issuer, audience)        |
+| `members.ts`                 | Player list and admins                                               |
+| `repo.ts`                    | Users, games, balls, stats (SQL)                                     |
+| `career.ts`, `challenges.ts` | Career progress and challenge results, settled by the server         |
+| `cloudflare.ts`              | Syncs the player list to a Cloudflare Zero Trust list (outbox)       |
+| `duels.ts`                   | Asynchronous head-to-head games                                      |
+| `live.ts`                    | Live rooms over WebSocket (in memory; each ball saved as it lands)   |
+| `leagues.ts`                 | League weeks, pairings and standings, computed from saved games      |
+| `tournaments.ts`             | Seeding, brackets, byes and advancement                              |
+| `app.ts`                     | HTTP routes                                                          |
+| `migrations.ts`              | Schema, applied in order and recorded                                |
 
 **Saving games.** Every ball is a `ShotRecord` (pins left, where they
 stand, gutter, a compact ball track). The client keeps the game in progress
@@ -88,9 +100,18 @@ on every device.
 | Browser tests             | `apps/client/e2e`               | `npm run e2e`  |
 | Physics report            | `packages/core/scripts/tune.ts` | `npm run tune` |
 
-## Later phases
+## Leagues and tournaments
 
-- **Online play (Phase 6):** players send `ThrowParams`; the server replays
-  them with the same `LaneSim` and broadcasts results. Replays must use a
-  fresh `LaneSim` per game: pin outcomes depend on the engine's internal
+Standings are never stored: `leagueDetail` recomputes them from the saved
+league games each time (week by week, with each bowler's handicap from
+their average _before_ that week), so a corrected or late game can't leave
+the table out of step. Tournament results are stored as they happen
+(`onTournamentGameComplete` runs in the same transaction as the final ball),
+because the winner has to move into the next round.
+
+## Later work
+
+- **Physics replay on the server:** players would send `ThrowParams`; the
+  server replays them with the same `LaneSim`. Replays must use a fresh
+  `LaneSim` per game: pin outcomes depend on the engine's internal
   ordering, which depends on what that simulation has done before.

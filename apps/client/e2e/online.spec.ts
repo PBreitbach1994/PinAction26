@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { bowl, openGame, SLOW } from './helpers';
+import { bowl, openGame, SLOW, waitForFirstMark } from './helpers';
 
 /** A second, separate bowler (own browser context, own sign-in). */
 async function bowler(browser: Browser, name: string): Promise<Page> {
@@ -53,4 +53,44 @@ test('a duel: challenge someone and bowl your game', async ({ page, browser }) =
   await expect(page.locator('.score-row')).toHaveCount(1);
   await bowl(page);
   await expect(page.locator('.save-chip')).toHaveText('Saved', { timeout: SLOW ? 150_000 : 45_000 });
+});
+
+test('start a league, see standings, and bowl a league game', async ({ page }) => {
+  await openGame(page);
+  await page.getByRole('button', { name: /Online/ }).click();
+  await page.getByRole('tab', { name: 'Leagues' }).click();
+  await page.getByRole('button', { name: 'Start a league' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('E2E Mixed');
+  await page.getByLabel('Games a week').fill('1');
+  await page.getByRole('button', { name: 'Create league' }).click();
+  await expect(page.locator('.league-view h3')).toHaveText('E2E Mixed');
+  await expect(page.locator('.league-view')).toContainText('Week 1 of 10');
+  await expect(page.locator('.league-table tbody tr')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Bowl game 1 of 1' }).click();
+  await bowl(page);
+  await waitForFirstMark(page);
+});
+
+test('a tournament: sign up, start, and the bracket shows the match', async ({ page, browser }) => {
+  await openGame(page);
+  await page.getByRole('button', { name: /Online/ }).click();
+  await page.getByRole('tab', { name: 'Tournaments' }).click();
+  const name = `E2E Open ${Math.random().toString(36).slice(2, 6)}`;
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByRole('button', { name: 'Create tournament' }).click();
+  await expect(page.locator('.tournament-view h3')).toHaveText(name);
+  await expect(page.getByRole('button', { name: 'Start the tournament' })).toBeDisabled();
+
+  const rival = await bowler(browser, 'rival');
+  await rival.getByRole('button', { name: /Online/ }).click();
+  await rival.getByRole('tab', { name: 'Tournaments' }).click();
+  await rival.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Sign up' }).click();
+  await expect(rival.locator('.tournament-view .pairings li')).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'All tournaments' }).click();
+  await page.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('button', { name: 'Start the tournament' }).click();
+  await expect(page.locator('.bracket-round h4')).toHaveText(['Final']);
+  await expect(page.locator('.bracket-match.mine')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Bowl your match vs/ })).toBeVisible();
 });

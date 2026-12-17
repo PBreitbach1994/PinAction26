@@ -98,20 +98,28 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
     again.label = 'Back to career';
     navigate('game');
   };
-  /** Bowls (or continues) my game in a duel. */
-  const bowlDuel = async (d: Duel) => {
+  /** Bowls (or continues) my game in a duel, league or tournament: the server owns the game. */
+  const bowlServerGame = async (getGameId: () => Promise<string>, backLabel: string) => {
     const saved = loadLocalGame();
     if (saved && !saved.synced) {
-      if (!window.confirm('Bowl your duel? Your unfinished quick game will be marked as abandoned.')) return;
+      if (!window.confirm('Bowl this game? Your unfinished quick game will be marked as abandoned.')) return;
       GameController.abandonSaved(saved);
     }
-    const id = d.me.gameId ?? (await api.duelGame(d.id, mySetup()));
+    let id: string;
+    try {
+      id = await getGameId();
+    } catch (e) {
+      window.alert((e as Error).message);
+      return;
+    }
     const me = settings.value.players.find((p) => p.isMe) ?? settings.value.players[0];
     ctl.resumeFromServer(await api.game(id), { players: [{ isMe: true, bag: me.bag }] });
     again.run = () => navigate('online');
-    again.label = 'Back to duels';
+    again.label = backLabel;
     navigate('game');
   };
+  const bowlDuel = (d: Duel) =>
+    bowlServerGame(() => (d.me.gameId ? Promise.resolve(d.me.gameId) : api.duelGame(d.id, mySetup())), 'Back to duels');
 
   const resume = () => {
     const saved = loadLocalGame();
@@ -144,7 +152,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       )}
       {s === 'career' && <Career onBowl={(id, c) => void bowlCareer(id, c)} />}
       {s === 'challenges' && <Challenges onPlay={playChallenge} />}
-      {s === 'online' && <Online onBowlDuel={(d) => void bowlDuel(d)} />}
+      {s === 'online' && <Online onBowlDuel={(d) => void bowlDuel(d)} onBowl={(r) => void bowlServerGame(r.getGameId, r.backLabel)} />}
       {s === 'game' && (
         <Hud
           ctl={ctl}

@@ -38,6 +38,80 @@ export interface Duel {
   result: 'won' | 'lost' | 'tied' | null;
 }
 
+export interface LeagueSummary {
+  id: string;
+  name: string;
+  patternId: string;
+  gamesPerWeek: number;
+  weeks: number;
+  startDate: string;
+  week: number;
+  members: number;
+  joined: boolean;
+}
+export interface LeagueDetail extends Omit<LeagueSummary, 'members' | 'joined'> {
+  handicapBase: number;
+  handicapPct: number;
+  isMember: boolean;
+  myHandicap: number | null;
+  myGamesThisWeek: number[];
+  myGameInProgress: string | null;
+  thisWeek: { week: number; pairs: { a: string; b: string | null; pointsA: number; pointsB: number }[] } | null;
+  standings: {
+    isYou: boolean;
+    name: string;
+    points: number;
+    pinsWithHandicap: number;
+    average: number | null;
+    highGame: number;
+    highSeries: number;
+  }[];
+}
+export interface NewLeague {
+  name: string;
+  patternId: string;
+  gamesPerWeek: number;
+  weeks: number;
+  startDate: string;
+  handicapBase: number;
+  handicapPct: number;
+}
+export interface TournamentSummary {
+  id: string;
+  name: string;
+  patternId: string;
+  handicap: boolean;
+  status: 'registration' | 'running' | 'finished';
+  entrants: number;
+  joined: boolean;
+  champion: string | null;
+}
+export interface BracketMatch {
+  id: string;
+  player1: string | null;
+  player2: string | null;
+  score1: number | null;
+  score2: number | null;
+  handicap1: number;
+  handicap2: number;
+  winner: string | null;
+  isMine: boolean;
+  myGameDone: boolean;
+  bye: boolean;
+}
+export interface TournamentDetail {
+  id: string;
+  name: string;
+  patternId: string;
+  handicap: boolean;
+  status: 'registration' | 'running' | 'finished';
+  isOrganiser: boolean;
+  champion: string | null;
+  entrants: { name: string; seed: number | null; average: number | null; isYou: boolean }[];
+  rounds: { round: number; name: string; matches: BracketMatch[] }[];
+}
+type Setup = { styleId: string; hand: string; ballId: string };
+
 /** Thin, typed wrapper around the server's /api. */
 
 export interface User {
@@ -184,6 +258,23 @@ export const api = {
   duelGame: (id: string, setup: { styleId: string; hand: string; ballId: string }) =>
     request<{ id: string }>('POST', `/api/duels/${id}/game`, setup).then((r) => r.id),
   declineDuel: (id: string) => request<void>('POST', `/api/duels/${id}/decline`),
+
+  // Leagues
+  leagues: () => request<{ leagues: LeagueSummary[] }>('GET', '/api/leagues').then((r) => r.leagues),
+  league: (id: string) => request<{ league: LeagueDetail }>('GET', `/api/leagues/${id}`).then((r) => r.league),
+  createLeague: (l: NewLeague) => request<{ id: string }>('POST', '/api/leagues', l).then((r) => r.id),
+  joinLeague: (id: string) => request<void>('POST', `/api/leagues/${id}/join`),
+  leagueGame: (id: string, setup: Setup) => request<{ id: string }>('POST', `/api/leagues/${id}/game`, setup).then((r) => r.id),
+
+  // Tournaments
+  tournaments: () => request<{ tournaments: TournamentSummary[] }>('GET', '/api/tournaments').then((r) => r.tournaments),
+  tournament: (id: string) => request<{ tournament: TournamentDetail }>('GET', `/api/tournaments/${id}`).then((r) => r.tournament),
+  createTournament: (t: { name: string; patternId: string; handicap: boolean }) =>
+    request<{ id: string }>('POST', '/api/tournaments', t).then((r) => r.id),
+  joinTournament: (id: string) => request<void>('POST', `/api/tournaments/${id}/join`),
+  startTournament: (id: string) => request<void>('POST', `/api/tournaments/${id}/start`),
+  matchGame: (id: string, matchId: string, setup: Setup) =>
+    request<{ id: string }>('POST', `/api/tournaments/${id}/matches/${matchId}/game`, setup).then((r) => r.id),
   // Challenges
   challengeBests: () => request<{ bests: Record<string, number> }>('GET', '/api/challenges').then((r) => r.bests),
   challengeAttempt: (id: string, standing: number[][]) =>

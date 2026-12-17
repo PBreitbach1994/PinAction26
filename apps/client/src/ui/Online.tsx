@@ -5,8 +5,18 @@ import { api, type Duel } from '../net/api';
 import { live, liveError, liveRoom, liveStatus } from '../net/live';
 import { settings } from '../settings';
 import { navigate } from './nav';
+import { Leagues, Tournaments, type BowlRequest } from './Leagues';
 
-type Tab = 'live' | 'duels';
+type Tab = 'live' | 'duels' | 'leagues' | 'tournaments';
+const TABS: [Tab, string][] = [
+  ['live', 'Live'],
+  ['duels', 'Duels'],
+  ['leagues', 'Leagues'],
+  ['tournaments', 'Tournaments'],
+];
+
+/** Remembered so "Back to league" returns to the same tab. */
+let onlineTab: Tab = 'live';
 
 /** The bowler's own setup, from the first "me" player in settings. */
 export function mySetup() {
@@ -14,8 +24,12 @@ export function mySetup() {
   return { styleId: me.styleId, hand: me.hand, ballId: me.ballId };
 }
 
-export function Online({ onBowlDuel }: { onBowlDuel: (duel: Duel) => void }) {
-  const [tab, setTab] = useState<Tab>('live');
+export function Online({ onBowlDuel, onBowl }: { onBowlDuel: (duel: Duel) => void; onBowl: (r: BowlRequest) => void }) {
+  const [tab, setTab] = useState<Tab>(onlineTab);
+  const choose = (t: Tab) => {
+    onlineTab = t;
+    setTab(t);
+  };
   if (account.value.status !== 'signed-in')
     return (
       <div class="screen online">
@@ -28,14 +42,16 @@ export function Online({ onBowlDuel }: { onBowlDuel: (duel: Duel) => void }) {
     <div class="screen online">
       <h2>Online</h2>
       <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'live'} class={tab === 'live' ? 'on' : ''} onClick={() => setTab('live')}>
-          Live
-        </button>
-        <button role="tab" aria-selected={tab === 'duels'} class={tab === 'duels' ? 'on' : ''} onClick={() => setTab('duels')}>
-          Duels
-        </button>
+        {TABS.map(([t, label]) => (
+          <button role="tab" key={t} aria-selected={tab === t} class={tab === t ? 'on' : ''} onClick={() => choose(t)}>
+            {label}
+          </button>
+        ))}
       </div>
-      {tab === 'live' ? <Live /> : <Duels onBowl={onBowlDuel} />}
+      {tab === 'live' && <Live />}
+      {tab === 'duels' && <Duels onBowl={onBowlDuel} />}
+      {tab === 'leagues' && <Leagues onBowl={onBowl} setup={mySetup} />}
+      {tab === 'tournaments' && <Tournaments onBowl={onBowl} setup={mySetup} />}
       <button onClick={() => navigate('menu')}>Back</button>
     </div>
   );
