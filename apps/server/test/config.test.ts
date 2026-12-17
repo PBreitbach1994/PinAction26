@@ -21,3 +21,14 @@ describe('config', () => {
     expect(() => loadConfig({})).toThrow();
   });
 });
+
+describe('Cloudflare sync mode', () => {
+  const cf = { ...base, CF_API_TOKEN: 't', CF_ACCOUNT_ID: 'a', CF_ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com' };
+  it('defaults to the Access policy (found by AUD), a list ID switches to the list, and it is off without token or account', () => {
+    expect(loadConfig({ ...cf, CF_ACCESS_AUD: 'aud' }).cloudflareSync).toBe('policy');
+    expect(loadConfig({ ...cf, CF_ACCESS_POLICY_ID: 'p' }).cloudflareSync).toBe('policy');
+    expect(loadConfig({ ...cf, CF_ACCESS_AUD: 'aud', CF_ACCESS_LIST_ID: 'l' }).cloudflareSync).toBe('list');
+    expect(loadConfig({ ...cf }).cloudflareSync).toBeNull();
+    expect(loadConfig({ ...base, CF_ACCESS_AUD: 'aud', CF_ACCOUNT_ID: 'a' }).cloudflareSync).toBeNull();
+  });
+});

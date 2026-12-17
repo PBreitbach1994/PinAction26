@@ -2,6 +2,7 @@ import type { Attributes, BowlerStyle, CareerState, Layout, PlayerSetup, ShotRec
 
 export interface CloudflareStatus {
   enabled: boolean;
+  target?: string | null;
   lastSyncAt?: string | null;
   lastError?: string | null;
   pending?: number;

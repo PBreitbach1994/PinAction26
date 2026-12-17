@@ -18,11 +18,16 @@ const schema = z.object({
   /** on: only emails on the player list (or ADMIN_EMAILS) may play. off: anyone who signs in. */
   PLAYER_LIST: z.enum(['on', 'off']).default('on'),
   /**
-   * Optional: keep a Cloudflare Zero Trust email list in sync with the
-   * player list. The token needs "Zero Trust: Edit" on the account.
+   * Optional: keep Cloudflare Access in sync with the player list.
+   * With just a token and account ID, players are added to the game's Access
+   * policy (found by CF_ACCESS_AUD; token needs "Access: Apps and Policies
+   * Write"). CF_ACCESS_POLICY_ID picks a policy by ID instead.
+   * CF_ACCESS_LIST_ID uses a Zero Trust email list instead (token needs
+   * "Zero Trust: Edit").
    */
   CF_API_TOKEN: z.string().default(''),
   CF_ACCOUNT_ID: z.string().default(''),
+  CF_ACCESS_POLICY_ID: z.string().default(''),
   CF_ACCESS_LIST_ID: z.string().default(''),
 });
 
@@ -30,7 +35,8 @@ export type Config = z.infer<typeof schema> & {
   audiences: string[];
   adminEmails: string[];
   signInConfigured: boolean;
-  cloudflareSync: boolean;
+  /** How the player list reaches Cloudflare, if at all. */
+  cloudflareSync: 'policy' | 'list' | null;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -52,6 +58,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     audiences,
     adminEmails,
     signInConfigured: parsed.AUTH_MODE === 'dev' || (teamDomain !== '' && audiences.length > 0),
-    cloudflareSync: parsed.CF_API_TOKEN !== '' && parsed.CF_ACCOUNT_ID !== '' && parsed.CF_ACCESS_LIST_ID !== '',
+    cloudflareSync:
+      parsed.CF_API_TOKEN === '' || parsed.CF_ACCOUNT_ID === ''
+        ? null
+        : parsed.CF_ACCESS_LIST_ID !== ''
+          ? 'list'
+          : parsed.CF_ACCESS_POLICY_ID !== '' || audiences.length > 0
+            ? 'policy'
+            : null,
   };
 }

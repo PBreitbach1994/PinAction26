@@ -3,7 +3,7 @@ import { buildApp } from './app';
 import { cloudflareAuthenticator, devAuthenticator } from './auth';
 import { loadConfig } from './config';
 import { createPool, migrate } from './db';
-import { CloudflareSync, cloudflareListClient } from './cloudflare';
+import { CloudflareSync, cloudflareListClient, cloudflarePolicyClient } from './cloudflare';
 
 async function main() {
   const config = loadConfig();
@@ -37,9 +37,16 @@ async function main() {
     console.warn('No ADMIN_EMAILS set: nobody can manage the player list until one is added.');
   const cloudflare = new CloudflareSync(
     pool,
-    config.cloudflareSync
+    config.cloudflareSync === 'list'
       ? cloudflareListClient({ token: config.CF_API_TOKEN, accountId: config.CF_ACCOUNT_ID, listId: config.CF_ACCESS_LIST_ID })
-      : null,
+      : config.cloudflareSync === 'policy'
+        ? cloudflarePolicyClient({
+            token: config.CF_API_TOKEN,
+            accountId: config.CF_ACCOUNT_ID,
+            policyId: config.CF_ACCESS_POLICY_ID || undefined,
+            audiences: config.audiences,
+          })
+        : null,
     config.adminEmails,
   );
   if (cloudflare.enabled) {

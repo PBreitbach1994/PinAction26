@@ -21,6 +21,7 @@ add ADMIN_EMAILS ''
 add PLAYER_LIST on
 add CF_API_TOKEN ''
 add CF_ACCOUNT_ID ''
+add CF_ACCESS_POLICY_ID ''
 add CF_ACCESS_LIST_ID ''
 mkdir -p backups
 

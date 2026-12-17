@@ -9,7 +9,7 @@ umask 077
 touch .env
 chmod 600 .env
 
-allowed='^(PORT|CF_ACCESS_TEAM_DOMAIN|CF_ACCESS_AUD|ADMIN_EMAILS|PLAYER_LIST|TUNNEL_TOKEN|CF_API_TOKEN|CF_ACCOUNT_ID|CF_ACCESS_LIST_ID)$'
+allowed='^(PORT|CF_ACCESS_TEAM_DOMAIN|CF_ACCESS_AUD|ADMIN_EMAILS|PLAYER_LIST|TUNNEL_TOKEN|CF_API_TOKEN|CF_ACCOUNT_ID|CF_ACCESS_LIST_ID|CF_ACCESS_POLICY_ID)$'
 set_one() {
   local key="${1%%=*}" value="${1#*=}"
   [[ "$1" == *=* ]] || { echo "Expected KEY=VALUE, got: $1" >&2; exit 1; }

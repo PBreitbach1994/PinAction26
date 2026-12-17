@@ -155,7 +155,7 @@ function CloudflarePanel({ status, onRun }: { status: CloudflareStatus; onRun: (
         {status.lastError ? (
           <span class="error">Last sync failed: {status.lastError}</span>
         ) : (
-          <span class="ok">In sync with your Cloudflare Access list.</span>
+          <span class="ok">In sync with {status.target ?? 'Cloudflare Access'}.</span>
         )}{' '}
         {status.lastSyncAt && <span class="muted">Checked {new Date(status.lastSyncAt).toLocaleTimeString()}.</span>}
         {!!status.pending && (

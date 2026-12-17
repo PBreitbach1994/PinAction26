@@ -148,36 +148,48 @@ bash deploy/update.sh
 ## Cloudflare sync: adding players to Cloudflare automatically
 
 With this on, adding someone on the in-game **Admin: player list** screen
-also adds them to a Cloudflare Zero Trust **email list**, and removing them
-takes them off it. Your Access policy includes that list, so nobody has to
-touch the Cloudflare dashboard to let a new bowler in.
+also adds them to the game's **Cloudflare Access policy** (as an "Emails"
+include rule), and removing them takes them out again. Nobody has to touch
+the Cloudflare dashboard to let a new bowler in.
 
-1. **Create the list.** Zero Trust → My Team → Lists → **Create manual list**.
-   Name it `PinAction26 players`, type **Emails**. Add your own email so you
-   can still sign in, then save. Copy the list's ID from the address bar
-   (the long id after `/lists/`).
-2. **Point the Access policy at it.** Access → Applications → PinAction26 →
-   Policies → edit the Allow policy: Include → **Emails** → **in list** →
-   `PinAction26 players`. Remove the "Everyone" rule if you had one.
-3. **Create an API token.** My Profile → API Tokens → Create Token →
-   **Create Custom Token**. Permission: **Account → Zero Trust → Edit**,
-   limited to your account. Copy the token.
-4. **Find your account ID:** on the Cloudflare dashboard home page (right
-   side, "Account ID"), or in the URL after `dash.cloudflare.com/`.
-5. **On the Proxmox host:**
+1. **Create an API token.** Cloudflare dashboard → My Profile → API Tokens →
+   Create Token → **Create Custom Token**. Permission: **Account → Access:
+   Apps and Policies → Edit**, limited to your account. Copy the token.
+2. **Find your account ID:** on the dashboard home page (right side,
+   "Account ID"), or in the URL after `dash.cloudflare.com/`.
+3. **On the Proxmox host:**
 
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/PBreitbach1994/PinAction26/main/deploy/proxmox/cloudflare-sync-ct.sh
    bash cloudflare-sync-ct.sh 100
    ```
 
-   It asks for the account ID, list ID and token (the token isn't shown as
-   you type).
+   It asks for the account ID and token (the token isn't shown as you type)
+   and an optional policy ID: leave it blank. The server finds the Access
+   application with the game's AUD (`CF_ACCESS_AUD`) and uses its Allow
+   policy. It then runs a first sync and prints the result.
 
-The Admin screen then shows the sync status, a **Sync now** button, and
-**Import** for emails that were already in the list. The game never removes
-an email it didn't add, retries if Cloudflare is unreachable, and checks
-every 10 minutes for anyone it's missing.
+If the application has more than one Allow policy, the script says so; run
+it again and give the policy ID (Zero Trust → Access → Policies, open the
+policy: the ID is in the address bar).
+
+**What it will and won't touch.** It only adds and removes single-email
+include rules. Email domains, groups, lists, exclude and require rules, and
+session settings are sent back exactly as they were. It never removes an
+email it didn't add (only people an admin removes in the game), refuses to
+change a policy that isn't Allow, and refuses any change that would leave
+the policy letting nobody in. Cloudflare saves a policy as a whole, so each
+change re-reads the policy just before writing: avoid editing that policy in
+the dashboard during the second it takes.
+
+The Admin screen shows the sync status, a **Sync now** button, and
+**Import** for emails that were already on the policy. Changes are queued in
+the database and retried if Cloudflare is unreachable, and every 10 minutes
+the server adds anyone on the player list that Cloudflare is missing.
+
+**Prefer a Zero Trust email list?** Set `CF_ACCESS_LIST_ID` (with a token
+that has **Zero Trust → Edit**) and include that list in your policy; the
+game then edits the list instead of the policy.
 
 ## Backups and restore
 

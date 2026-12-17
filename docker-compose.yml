@@ -25,6 +25,7 @@ services:
       PLAYER_LIST: ${PLAYER_LIST:-on}
       CF_API_TOKEN: ${CF_API_TOKEN:-}
       CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:-}
+      CF_ACCESS_POLICY_ID: ${CF_ACCESS_POLICY_ID:-}
       CF_ACCESS_LIST_ID: ${CF_ACCESS_LIST_ID:-}
     depends_on:
       db:
