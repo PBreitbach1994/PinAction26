@@ -179,12 +179,29 @@ export function oilCoverage(units: number): number {
 }
 
 /**
- * Lane wear. Every shot wipes some oil off the boards the ball skidded over and
- * drags a little of it further down the lane ("carry-down"). Over a session the
- * track area dries out and the ball starts hooking earlier.
+ * How lane wear works (applyBreakdown). Tuning choices, not measured values:
+ * no study publishes how much oil a ball moves per shot, so these were set
+ * so a lane "transitions" over a few games rather than a few shots.
+ */
+export const BREAKDOWN = {
+  /** Share of the oil under the ball's track (3 boards) it picks up per foot. */
+  pickup: 0.035,
+  /** Share of the oil it is carrying that it lays back down per foot, under itself. */
+  deposit: 0.05,
+  /** Share of the oil it is carrying that the cover soaks up (or flings off) per foot. */
+  absorb: 0.1,
+};
+
+/**
+ * Lane wear. Every shot picks up some oil from the boards under the ball and
+ * carries it on the ball's surface. As it rolls on it lays some of that oil
+ * down again under itself (carry-down: oil dragged down the lane, and across
+ * it as the ball hooks), and its cover soaks up the rest. Over a session the
+ * track dries out (the ball hooks earlier) while a little oil builds up past
+ * the pattern (the ball skids a bit further there).
  */
 export function applyBreakdown(grid: OilGrid, path: ReadonlyArray<{ x: number; z: number }>) {
-  const carried = new Float32Array(BOARDS);
+  let held = 0;
   let lastFoot = -1;
   for (const p of path) {
     const foot = Math.floor(-p.z / FT);
@@ -193,20 +210,17 @@ export function applyBreakdown(grid: OilGrid, path: ReadonlyArray<{ x: number; z
     const board = Math.round(xToBoard(p.x));
     const row = grid.units[foot];
     // The ball's oil ring is about 3 boards wide.
-    for (let b = board - 1; b <= board + 1; b++) {
-      if (b < 1 || b > BOARDS) continue;
-      const taken = row[b - 1] * 0.035;
-      row[b - 1] -= taken;
-      carried[b - 1] += taken;
-    }
-    const patternEnd = grid.def.length;
-    // Deposit carried oil just past the pattern.
-    if (foot >= patternEnd && foot < patternEnd + 8) {
-      for (let b = 0; b < BOARDS; b++) {
-        const drop = carried[b] * 0.25;
-        row[b] += drop;
-        carried[b] -= drop;
-      }
+    const under: number[] = [];
+    for (let b = board - 1; b <= board + 1; b++) if (b >= 1 && b <= BOARDS) under.push(b - 1);
+    if (!under.length) continue;
+    // Lay down some of what it carries, then pick up from what's here.
+    const laid = held * BREAKDOWN.deposit;
+    held -= laid + held * BREAKDOWN.absorb;
+    for (const i of under) row[i] += laid / under.length;
+    for (const i of under) {
+      const taken = row[i] * BREAKDOWN.pickup;
+      row[i] -= taken;
+      held += taken;
     }
   }
 }

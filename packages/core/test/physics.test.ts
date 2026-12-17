@@ -216,6 +216,35 @@ describe('oil', () => {
     expect(oilAt(g, boardToX(10), -10 * FT)).toBeLessThan(oilAt(before, boardToX(10), -10 * FT));
     expect(oilAt(g, boardToX(30), -10 * FT)).toBe(oilAt(before, boardToX(30), -10 * FT));
   });
+
+  it('carry-down follows the ball, puts back only part of what it picks up, and never stripes boards it missed', async () => {
+    const { BOARDS, FEET } = await import('../src/index');
+    const g = createOilGrid(getOilPattern('house-40'));
+    const before = cloneOilGrid(g);
+    // A hooking track: board 10 down to 40 ft, then across to board 17 by the pins.
+    const path = Array.from({ length: FEET }, (_, f) => {
+      const board = f < 40 ? 10 : 10 + ((f - 40) / (FEET - 40)) * 7;
+      return { x: boardToX(board), z: -(f + 0.5) * FT };
+    });
+    applyBreakdown(g, path);
+    const sum = (rows: Float32Array[]) => rows.reduce((s, r) => s + r.reduce((a, b) => a + b, 0), 0);
+    const removed = sum(before.units) - sum(g.units);
+    // The cover soaks up most of what it picks up, so the lane loses oil overall.
+    expect(removed).toBeGreaterThan(0);
+    // Past the pattern, oil appears only on boards the ball crossed (+/- its 3-board ring).
+    for (let f = 41; f < FEET; f++) {
+      const ballBoard = Math.round(10 + ((f - 40) / (FEET - 40)) * 7);
+      for (let b = 1; b <= BOARDS; b++) {
+        const gained = g.units[f][b - 1] - before.units[f][b - 1];
+        if (Math.abs(b - ballBoard) > 1) expect(gained, `foot ${f} board ${b}`).toBeCloseTo(0, 9);
+      }
+    }
+    // The back end gains far less than the track lost (regression: ~90% of it used to be dumped there).
+    const backGain = sum(g.units.slice(40)) - sum(before.units.slice(40));
+    const frontLoss = sum(before.units.slice(0, 40)) - sum(g.units.slice(0, 40));
+    expect(backGain).toBeGreaterThan(0);
+    expect(backGain).toBeLessThan(0.25 * frontLoss);
+  });
 });
 
 describe('bowler styles', () => {
