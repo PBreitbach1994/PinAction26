@@ -13,3 +13,5 @@ export * from './topography';
 export * from './random';
 export * from './career';
 export * from './challenges';
+export * from './catalogue';
+export * from './namedPatterns';

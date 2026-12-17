@@ -1,5 +1,6 @@
 import { BOARDS, FOUL_TO_HEADPIN, xToBoard } from './lane';
 import { FT } from './units';
+import { NAMED_PATTERNS, type NamedPatternSpec } from './namedPatterns';
 
 /**
  * An oil pattern: how much oil is on each board at each foot down the lane.
@@ -17,6 +18,10 @@ export interface OilPatternDef {
   difficulty: 'recreational' | 'challenge' | 'sport';
   /** Oil on a board at a distance (both 1-based board, distance in ft). */
   shape: (board: number, ft: number) => number;
+  /** Published numbers, for named patterns. */
+  volumeMl?: number;
+  ratio?: number;
+  sourceUrl?: string;
 }
 
 export interface OilGrid {
@@ -75,6 +80,30 @@ export function crowned(opts: {
   };
 }
 
+/**
+ * Builds a pattern from its published numbers. Ratio sets how much drier the
+ * outside is than the middle; volume per foot sets how slick the middle is
+ * (scaled so a typical 39 ft, 22.4 mL house shot has the same centre oil as
+ * the house-40 pattern).
+ */
+export function namedPattern(spec: NamedPatternSpec): OilPatternDef {
+  const perFoot = spec.volumeMl / spec.length;
+  const centre = Math.min(1.6, perFoot / (22.4 / 39));
+  // The edge never gets fully dry: real patterns still have a little oil outside.
+  const edge = Math.max(0.12, centre / spec.ratio);
+  return {
+    id: spec.id,
+    name: spec.name,
+    length: spec.length,
+    difficulty: spec.difficulty,
+    description: spec.description,
+    volumeMl: spec.volumeMl,
+    ratio: spec.ratio,
+    sourceUrl: spec.sourceUrl,
+    shape: crowned({ length: spec.length, centre, edge, crownWidth: 8, taper: 4, spread: 10 }),
+  };
+}
+
 export const OIL_PATTERNS: OilPatternDef[] = [
   {
     id: 'house-40',
@@ -120,6 +149,8 @@ export const OIL_PATTERNS: OilPatternDef[] = [
     shape: () => 0,
   },
 ];
+
+OIL_PATTERNS.push(...NAMED_PATTERNS.map(namedPattern));
 
 export function getOilPattern(id: string): OilPatternDef {
   return OIL_PATTERNS.find((p) => p.id === id) ?? OIL_PATTERNS[0];

@@ -238,3 +238,27 @@ describe('containment', () => {
           }
   }, 120_000);
 });
+
+describe('named oil patterns', () => {
+  it('every pattern has a pocket line for a tweener from somewhere on the lane', async () => {
+    const { OIL_PATTERNS, NAMED_PATTERNS } = await import('../src/index');
+    expect(NAMED_PATTERNS.length).toBeGreaterThanOrEqual(10);
+    for (const p of OIL_PATTERNS.filter((x) => x.id !== 'dry')) {
+      const sim = await makeSim(p.id);
+      let found = false;
+      for (const laydown of [12, 16, 20, 24, 28]) {
+        if (findPocketLine(sim, { ...TWEENER, laydownBoard: laydown })) {
+          found = true;
+          break;
+        }
+      }
+      expect(found, p.name).toBe(true);
+    }
+  }, 120_000);
+
+  it('the short PBA Cheetah plays further outside than the long Shark', async () => {
+    const cheetah = findPocketLine(await makeSim('pba-cheetah'), TWEENER)!;
+    const shark = findPocketLine(await makeSim('pba-shark'), TWEENER)!;
+    expect(cheetah.analysis.breakpointBoard).toBeLessThan(shark.analysis.breakpointBoard);
+  });
+});

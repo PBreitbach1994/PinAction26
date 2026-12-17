@@ -15,6 +15,8 @@
  * The PinAction "house" balls are always available; the catalogue of real,
  * current market balls (with published specs) is in catalogue.ts.
  */
+import { CATALOGUE } from './catalogue';
+
 export type Coverstock = 'plastic' | 'urethane' | 'pearl-reactive' | 'hybrid-reactive' | 'solid-reactive';
 
 export interface BallSpec {
@@ -116,7 +118,8 @@ export const COVERSTOCK_GRIP: Record<Coverstock, { dry: number; oil: number; lab
   'solid-reactive': { dry: 1.18, oil: 1.25, label: 'Solid reactive' },
 };
 
-export const BALLS: BallSpec[] = [
+/** PinAction's own house balls (always available). */
+export const HOUSE_BALLS: BallSpec[] = [
   {
     id: 'house-plastic',
     brand: 'PinAction',
@@ -179,8 +182,13 @@ export const BALLS: BallSpec[] = [
   },
 ];
 
+/** Every ball: house balls first, then the real-world catalogue. */
+export const BALLS: BallSpec[] = [...HOUSE_BALLS, ...CATALOGUE];
+
+const byId = new Map(BALLS.map((b) => [b.id, b]));
+
 export function getBall(id: string): BallSpec {
-  return BALLS.find((b) => b.id === id) ?? BALLS[0];
+  return byId.get(id) ?? HOUSE_BALLS[0];
 }
 
 /**
