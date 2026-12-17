@@ -166,4 +166,60 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table games add column live_room text;
     `,
   },
+  {
+    name: '006_leagues_and_tournaments',
+    sql: `
+      create table leagues (
+        id uuid primary key default gen_random_uuid(),
+        name text not null,
+        created_by uuid not null references users(id) on delete cascade,
+        pattern_id text not null,
+        games_per_week smallint not null check (games_per_week between 1 and 5),
+        weeks smallint not null check (weeks between 1 and 52),
+        start_date date not null,
+        handicap_base smallint not null default 220,
+        handicap_pct smallint not null default 90 check (handicap_pct between 0 and 100),
+        created_at timestamptz not null default now()
+      );
+      create table league_members (
+        league_id uuid not null references leagues(id) on delete cascade,
+        user_id uuid not null references users(id) on delete cascade,
+        joined_at timestamptz not null default now(),
+        primary key (league_id, user_id)
+      );
+      alter table games add column league_id uuid references leagues(id) on delete set null;
+      alter table games add column league_week smallint;
+      create index games_league on games (league_id, league_week) where league_id is not null;
+
+      create table tournaments (
+        id uuid primary key default gen_random_uuid(),
+        name text not null,
+        created_by uuid not null references users(id) on delete cascade,
+        pattern_id text not null,
+        handicap boolean not null default false,
+        status text not null default 'registration' check (status in ('registration', 'running', 'finished')),
+        champion_id uuid references users(id) on delete set null,
+        created_at timestamptz not null default now()
+      );
+      create table tournament_entrants (
+        tournament_id uuid not null references tournaments(id) on delete cascade,
+        user_id uuid not null references users(id) on delete cascade,
+        seed smallint,
+        average_at_start smallint,
+        joined_at timestamptz not null default now(),
+        primary key (tournament_id, user_id)
+      );
+      create table tournament_matches (
+        id uuid primary key default gen_random_uuid(),
+        tournament_id uuid not null references tournaments(id) on delete cascade,
+        round smallint not null,
+        position smallint not null,
+        player1 uuid references users(id) on delete set null,
+        player2 uuid references users(id) on delete set null,
+        winner uuid references users(id) on delete set null,
+        unique (tournament_id, round, position)
+      );
+      alter table games add column tournament_match_id uuid references tournament_matches(id) on delete set null;
+    `,
+  },
 ];

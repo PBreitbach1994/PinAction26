@@ -1,0 +1,291 @@
+import { firstRound, getOilPattern, handicap, matchWinner, roundCount, roundName } from '@pinaction/core';
+import { transaction, type Db, type Pool } from './db';
+import { HttpError } from './errors';
+
+/**
+ * Single-elimination tournaments. Entrants register; the creator starts it,
+ * which seeds everyone by average (best first) and builds the bracket, with
+ * byes for the top seeds. Each match is head-to-head, bowled in your own
+ * time; when both games are done the winner moves on. With handicap on, each
+ * game counts 90% of the difference from 220 at the time the event started.
+ */
+
+const HANDICAP_BASE = 220;
+const HANDICAP_PCT = 90;
+
+export async function createTournament(db: Db, me: string, input: { name: string; patternId: string; handicap: boolean }) {
+  if (getOilPattern(input.patternId).id !== input.patternId) throw new HttpError(400, 'Unknown pattern');
+  const { rows } = await db.query<{ id: string }>(
+    `insert into tournaments (name, created_by, pattern_id, handicap) values ($1, $2, $3, $4) returning id`,
+    [input.name, me, input.patternId, input.handicap],
+  );
+  await db.query(`insert into tournament_entrants (tournament_id, user_id) values ($1, $2)`, [rows[0].id, me]);
+  return rows[0].id;
+}
+
+export async function listTournaments(db: Db, me: string) {
+  const { rows } = await db.query<{
+    id: string;
+    name: string;
+    pattern_id: string;
+    handicap: boolean;
+    status: string;
+    entrants: number;
+    joined: boolean;
+    champion: string | null;
+  }>(
+    `select t.id, t.name, t.pattern_id, t.handicap, t.status,
+            (select count(*)::int from tournament_entrants e where e.tournament_id = t.id) as entrants,
+            exists (select 1 from tournament_entrants e where e.tournament_id = t.id and e.user_id = $1) as joined,
+            (select display_name from users where id = t.champion_id) as champion
+       from tournaments t order by t.created_at desc limit 50`,
+    [me],
+  );
+  return rows.map((t) => ({
+    id: t.id,
+    name: t.name,
+    patternId: t.pattern_id,
+    handicap: t.handicap,
+    status: t.status,
+    entrants: t.entrants,
+    joined: t.joined,
+    champion: t.champion,
+  }));
+}
+
+export async function joinTournament(db: Db, me: string, id: string) {
+  const { rowCount } = await db.query(
+    `insert into tournament_entrants (tournament_id, user_id)
+     select $1, $2 where exists (select 1 from tournaments where id = $1 and status = 'registration')
+     on conflict do nothing`,
+    [id, me],
+  );
+  if (!rowCount) {
+    const t = await db.query(`select status from tournaments where id = $1`, [id]);
+    if (!t.rowCount) throw new HttpError(404, 'Tournament not found');
+    if ((t.rows[0] as { status: string }).status !== 'registration') throw new HttpError(409, 'Registration is closed');
+  }
+}
+
+/** Seeds the entrants and builds the bracket. */
+export async function startTournament(pool: Pool, me: string, id: string) {
+  return transaction(pool, async (c) => {
+    const t = (
+      await c.query<{ created_by: string; status: string }>(`select created_by, status from tournaments where id = $1 for update`, [id])
+    ).rows[0];
+    if (!t) throw new HttpError(404, 'Tournament not found');
+    if (t.created_by !== me) throw new HttpError(403, 'Only the organiser can start it');
+    if (t.status !== 'registration') throw new HttpError(409, 'Already started');
+    const entrants = (
+      await c.query<{ user_id: string; avg: number | null }>(
+        `select e.user_id, (select floor(avg(p.score))::int from game_players p join games g on g.id = p.game_id
+                             where p.user_id = e.user_id and g.status = 'complete' and p.score is not null) as avg
+           from tournament_entrants e where e.tournament_id = $1 order by e.joined_at, e.user_id`,
+        [id],
+      )
+    ).rows;
+    if (entrants.length < 2) throw new HttpError(409, 'Wait for at least two bowlers');
+    // Best average first; bowlers with no average last.
+    const seeded = [...entrants].sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1));
+    for (const [i, e] of seeded.entries()) {
+      await c.query(`update tournament_entrants set seed = $3, average_at_start = $4 where tournament_id = $1 and user_id = $2`, [
+        id,
+        e.user_id,
+        i + 1,
+        e.avg,
+      ]);
+    }
+    const rounds = roundCount(seeded.length);
+    for (let r = 1; r <= rounds; r++) {
+      for (let p = 0; p < 2 ** (rounds - r); p++) {
+        await c.query(`insert into tournament_matches (tournament_id, round, position) values ($1, $2, $3)`, [id, r, p]);
+      }
+    }
+    const pairs = firstRound(seeded.map((e) => e.user_id));
+    for (const [p, [a, b]] of pairs.entries()) {
+      await c.query(`update tournament_matches set player1 = $4, player2 = $5 where tournament_id = $1 and round = $2 and position = $3`, [
+        id,
+        1,
+        p,
+        a,
+        b,
+      ]);
+    }
+    await c.query(`update tournaments set status = 'running' where id = $1`, [id]);
+    // Byes go straight through.
+    for (const [p, [a, b]] of pairs.entries()) if (!a || !b) await advance(c, id, 1, p, (a ?? b)!, rounds);
+  });
+}
+
+/** Records a match winner and moves them into the next round (or crowns them). */
+async function advance(c: Db, id: string, round: number, position: number, winner: string, rounds: number) {
+  await c.query(`update tournament_matches set winner = $4 where tournament_id = $1 and round = $2 and position = $3`, [
+    id,
+    round,
+    position,
+    winner,
+  ]);
+  if (round === rounds) {
+    await c.query(`update tournaments set status = 'finished', champion_id = $2 where id = $1`, [id, winner]);
+    return;
+  }
+  const col = position % 2 === 0 ? 'player1' : 'player2';
+  await c.query(`update tournament_matches set ${col} = $4 where tournament_id = $1 and round = $2 and position = $3`, [
+    id,
+    round + 1,
+    Math.floor(position / 2),
+    winner,
+  ]);
+}
+
+interface MatchRow {
+  id: string;
+  tournament_id: string;
+  round: number;
+  position: number;
+  player1: string | null;
+  player2: string | null;
+  winner: string | null;
+}
+
+/** Starts (or returns) my game in my current match. */
+export async function matchGame(
+  pool: Pool,
+  me: string,
+  matchId: string,
+  setup: { name: string; styleId: string; hand: string; ballId: string },
+) {
+  return transaction(pool, async (c) => {
+    const m = (await c.query<MatchRow>(`select * from tournament_matches where id = $1 for update`, [matchId])).rows[0];
+    if (!m || (m.player1 !== me && m.player2 !== me)) throw new HttpError(404, 'Match not found');
+    if (!m.player1 || !m.player2) throw new HttpError(409, 'Your opponent is not decided yet');
+    if (m.winner) throw new HttpError(409, 'This match is over');
+    const existing = (
+      await c.query<{ id: string; status: string }>(
+        `select id, status from games where tournament_match_id = $1 and owner_id = $2 and status <> 'abandoned'`,
+        [matchId, me],
+      )
+    ).rows[0];
+    if (existing) {
+      if (existing.status === 'complete') throw new HttpError(409, 'You have bowled this match');
+      return existing.id;
+    }
+    const t = (await c.query<{ pattern_id: string }>(`select pattern_id from tournaments where id = $1`, [m.tournament_id])).rows[0];
+    const g = await c.query<{ id: string }>(
+      `insert into games (owner_id, pattern_id, tournament_match_id) values ($1, $2, $3) returning id`,
+      [me, t.pattern_id, matchId],
+    );
+    await c.query(
+      `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers) values ($1, 0, $2, $3, $4, $5, $6, false)`,
+      [g.rows[0].id, me, setup.name.slice(0, 16), setup.styleId, setup.hand, setup.ballId],
+    );
+    return g.rows[0].id;
+  });
+}
+
+/** Called when any game completes: decides its tournament match once both games are in. */
+export async function onTournamentGameComplete(c: Db, gameId: string) {
+  const { rows } = await c.query<{ tournament_match_id: string | null }>('select tournament_match_id from games where id = $1', [gameId]);
+  const matchId = rows[0]?.tournament_match_id;
+  if (!matchId) return;
+  const m = (await c.query<MatchRow>(`select * from tournament_matches where id = $1 for update`, [matchId])).rows[0];
+  if (m.winner || !m.player1 || !m.player2) return;
+  const games = (
+    await c.query<{ owner_id: string; score: number }>(
+      `select g.owner_id, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+        where g.tournament_match_id = $1 and g.status = 'complete'`,
+      [matchId],
+    )
+  ).rows;
+  const s1 = games.find((g) => g.owner_id === m.player1);
+  const s2 = games.find((g) => g.owner_id === m.player2);
+  if (!s1 || !s2) return;
+  const t = (await c.query<{ handicap: boolean }>(`select handicap from tournaments where id = $1`, [m.tournament_id])).rows[0];
+  const info = (
+    await c.query<{ user_id: string; seed: number; average_at_start: number | null }>(
+      `select user_id, seed, average_at_start from tournament_entrants where tournament_id = $1 and user_id = any($2)`,
+      [m.tournament_id, [m.player1, m.player2]],
+    )
+  ).rows;
+  const side = (user: string, score: number) => {
+    const e = info.find((x) => x.user_id === user)!;
+    return { score: score + (t.handicap ? handicap(e.average_at_start, HANDICAP_BASE, HANDICAP_PCT) : 0), seed: e.seed };
+  };
+  const w = matchWinner(side(m.player1, s1.score), side(m.player2, s2.score));
+  const rounds = Number(
+    (await c.query<{ r: number }>(`select max(round)::int as r from tournament_matches where tournament_id = $1`, [m.tournament_id]))
+      .rows[0].r,
+  );
+  await advance(c, m.tournament_id, m.round, m.position, w === 'a' ? m.player1 : m.player2, rounds);
+}
+
+/** The bracket, with names and scores. */
+export async function tournamentDetail(db: Db, me: string, id: string) {
+  const t = (
+    await db.query<{
+      id: string;
+      name: string;
+      pattern_id: string;
+      handicap: boolean;
+      status: string;
+      created_by: string;
+      champion_id: string | null;
+    }>(`select id, name, pattern_id, handicap, status, created_by, champion_id from tournaments where id = $1`, [id])
+  ).rows[0];
+  if (!t) throw new HttpError(404, 'Tournament not found');
+  const entrants = (
+    await db.query<{ user_id: string; name: string; seed: number | null; average_at_start: number | null }>(
+      `select e.user_id, u.display_name as name, e.seed, e.average_at_start from tournament_entrants e join users u on u.id = e.user_id
+        where e.tournament_id = $1 order by e.seed nulls last, e.joined_at`,
+      [id],
+    )
+  ).rows;
+  const name = (u: string | null) => (u ? (entrants.find((e) => e.user_id === u)?.name ?? '?') : null);
+  const matches = (await db.query<MatchRow>(`select * from tournament_matches where tournament_id = $1 order by round, position`, [id]))
+    .rows;
+  const games = (
+    await db.query<{ match: string; owner_id: string; status: string; score: number | null }>(
+      `select g.tournament_match_id as match, g.owner_id, g.status, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+        join tournament_matches m on m.id = g.tournament_match_id where m.tournament_id = $1 and g.status <> 'abandoned'`,
+      [id],
+    )
+  ).rows;
+  const rounds = matches.length ? Math.max(...matches.map((m) => m.round)) : 0;
+  const hdcpOf = (user: string | null) => {
+    const e = entrants.find((x) => x.user_id === user);
+    return t.handicap && e ? handicap(e.average_at_start, HANDICAP_BASE, HANDICAP_PCT) : 0;
+  };
+  const scoreOf = (match: string, user: string | null) => {
+    const g = games.find((x) => x.match === match && x.owner_id === user);
+    return g?.status === 'complete' ? g.score : null;
+  };
+  return {
+    id: t.id,
+    name: t.name,
+    patternId: t.pattern_id,
+    handicap: t.handicap,
+    status: t.status,
+    isOrganiser: t.created_by === me,
+    champion: name(t.champion_id),
+    entrants: entrants.map((e) => ({ name: e.name, seed: e.seed, average: e.average_at_start, isYou: e.user_id === me })),
+    rounds: Array.from({ length: rounds }, (_, i) => ({
+      round: i + 1,
+      name: roundName(i + 1, rounds),
+      matches: matches
+        .filter((m) => m.round === i + 1)
+        .map((m) => ({
+          id: m.id,
+          player1: name(m.player1),
+          player2: name(m.player2),
+          score1: scoreOf(m.id, m.player1),
+          score2: scoreOf(m.id, m.player2),
+          handicap1: hdcpOf(m.player1),
+          handicap2: hdcpOf(m.player2),
+          winner: name(m.winner),
+          isMine: m.player1 === me || m.player2 === me,
+          myGameDone: games.some((g) => g.match === m.id && g.owner_id === me && g.status === 'complete'),
+          bye: m.round === 1 && (!m.player1 || !m.player2),
+        })),
+    })),
+  };
+}

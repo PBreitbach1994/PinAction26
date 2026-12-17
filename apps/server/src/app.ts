@@ -1,6 +1,8 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import * as duels from './duels';
+import * as leagues from './leagues';
+import * as tournaments from './tournaments';
 import { LiveRooms } from './live';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
@@ -13,6 +15,9 @@ import { CloudflareSync } from './cloudflare';
 import {
   attemptSchema,
   createDuelSchema,
+  createLeagueSchema,
+  createTournamentSchema,
+  matchParams,
   duelGameSchema,
   buyBallSchema,
   challengeParams,
@@ -306,6 +311,61 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const { id } = gameIdSchema.parse(req.params);
     await duels.declineDuel(opts.pool, user.id, id);
     return reply.status(204).send();
+  });
+
+  // --- Leagues ---
+  app.get('/api/leagues', async (req) => {
+    const user = await requireUser(req);
+    return { leagues: await leagues.listLeagues(opts.pool, user.id) };
+  });
+  app.post('/api/leagues', async (req, reply) => {
+    const user = await requireUser(req);
+    return reply.status(201).send({ id: await leagues.createLeague(opts.pool, user.id, createLeagueSchema.parse(req.body)) });
+  });
+  app.get('/api/leagues/:id', async (req) => {
+    const user = await requireUser(req);
+    return { league: await leagues.leagueDetail(opts.pool, user.id, gameIdSchema.parse(req.params).id) };
+  });
+  app.post('/api/leagues/:id/join', async (req, reply) => {
+    const user = await requireUser(req);
+    await leagues.joinLeague(opts.pool, user.id, gameIdSchema.parse(req.params).id);
+    return reply.status(204).send();
+  });
+  app.post('/api/leagues/:id/game', async (req, reply) => {
+    const user = await requireUser(req);
+    const id = gameIdSchema.parse(req.params).id;
+    const setup = duelGameSchema.parse(req.body);
+    return reply.status(201).send({ id: await leagues.leagueGame(opts.pool, user.id, id, { name: user.displayName, ...setup }) });
+  });
+
+  // --- Tournaments ---
+  app.get('/api/tournaments', async (req) => {
+    const user = await requireUser(req);
+    return { tournaments: await tournaments.listTournaments(opts.pool, user.id) };
+  });
+  app.post('/api/tournaments', async (req, reply) => {
+    const user = await requireUser(req);
+    return reply.status(201).send({ id: await tournaments.createTournament(opts.pool, user.id, createTournamentSchema.parse(req.body)) });
+  });
+  app.get('/api/tournaments/:id', async (req) => {
+    const user = await requireUser(req);
+    return { tournament: await tournaments.tournamentDetail(opts.pool, user.id, gameIdSchema.parse(req.params).id) };
+  });
+  app.post('/api/tournaments/:id/join', async (req, reply) => {
+    const user = await requireUser(req);
+    await tournaments.joinTournament(opts.pool, user.id, gameIdSchema.parse(req.params).id);
+    return reply.status(204).send();
+  });
+  app.post('/api/tournaments/:id/start', async (req, reply) => {
+    const user = await requireUser(req);
+    await tournaments.startTournament(opts.pool, user.id, gameIdSchema.parse(req.params).id);
+    return reply.status(204).send();
+  });
+  app.post('/api/tournaments/:id/matches/:matchId/game', async (req, reply) => {
+    const user = await requireUser(req);
+    const { matchId } = matchParams.parse(req.params);
+    const setup = duelGameSchema.parse(req.body);
+    return reply.status(201).send({ id: await tournaments.matchGame(opts.pool, user.id, matchId, { name: user.displayName, ...setup }) });
   });
 
   // --- Live rooms (WebSocket) ---

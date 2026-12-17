@@ -155,3 +155,17 @@ export const attemptSchema = z
 
 export const createDuelSchema = z.object({ opponentId: z.uuid(), patternId }).strict();
 export const duelGameSchema = z.object({ styleId, hand, ballId }).strict();
+
+export const createLeagueSchema = z
+  .object({
+    name: name(40),
+    patternId,
+    gamesPerWeek: z.number().int().min(1).max(5).default(3),
+    weeks: z.number().int().min(1).max(52).default(10),
+    startDate: z.iso.date(),
+    handicapBase: z.number().int().min(150).max(300).default(220),
+    handicapPct: z.number().int().min(0).max(100).default(90),
+  })
+  .strict();
+export const createTournamentSchema = z.object({ name: name(40), patternId, handicap: z.boolean().default(false) }).strict();
+export const matchParams = z.object({ id: z.uuid(), matchId: z.uuid() });

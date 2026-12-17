@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import { transaction, type Db, type Pool } from './db';
 import { onGameComplete } from './career';
 import { onDuelGameComplete } from './duels';
+import { onTournamentGameComplete } from './tournaments';
 import type { addRollSchema, createGameSchema, listGamesSchema, preferencesSchema } from './schemas';
 
 export { HttpError } from './errors';
@@ -225,6 +226,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
       // Career games earn XP and may settle an event; duels may be decided.
       await onGameComplete(c, gameId, ownerId, gameStats(match.players[0].game));
       await onDuelGameComplete(c, gameId);
+      await onTournamentGameComplete(c, gameId);
     } else {
       await c.query(`update games set updated_at = now() where id = $1`, [gameId]);
     }
