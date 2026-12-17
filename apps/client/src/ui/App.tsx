@@ -1,6 +1,11 @@
-import type { PlayerSetup } from '@pinaction/core';
-import type { GameController } from '../game/controller';
-import { settings } from '../settings';
+import { GameController } from '../game/controller';
+import { signedInUser } from '../net/account';
+import type { GameDetail } from '../net/api';
+import { loadLocalGame } from '../net/localGame';
+import { settings, type SetupPlayer } from '../settings';
+import { Admin } from './Admin';
+import { History } from './History';
+import { Profile } from './Profile';
 import { Help } from './Help';
 import { Hud } from './Hud';
 import { Menu } from './Menu';
@@ -28,18 +33,42 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       </div>
     );
 
-  const start = (players: PlayerSetup[], patternId: string) => {
-    ctl.start(players, patternId);
+  /** A new game replaces any unfinished one (after asking). */
+  const start = (players: SetupPlayer[], patternId: string) => {
+    const saved = loadLocalGame();
+    if (saved) {
+      if (!window.confirm('Start a new game? Your unfinished game will be marked as abandoned.')) return;
+      GameController.abandonSaved(saved);
+    }
+    const user = signedInUser();
+    ctl.start(
+      players.map((p) => ({ ...p, isMe: !!user && !!p.isMe })),
+      patternId,
+      { save: true, upload: !!user },
+    );
+    navigate('game');
+  };
+  const resume = () => {
+    const saved = loadLocalGame();
+    if (!saved) return;
+    ctl.resume(saved);
+    navigate('game');
+  };
+  const continueFromServer = (g: GameDetail) => {
+    ctl.resumeFromServer(g);
     navigate('game');
   };
   const again = () => start(settings.value.players, settings.value.patternId);
 
   return (
     <>
-      {s === 'menu' && <Menu />}
+      {s === 'menu' && <Menu onResume={resume} />}
       {s === 'setup' && <Setup onStart={start} />}
       {s === 'settings' && <SettingsScreen />}
       {s === 'help' && <Help />}
+      {s === 'profile' && <Profile />}
+      {s === 'admin' && <Admin />}
+      {s === 'history' && <History onContinue={continueFromServer} />}
       {s === 'game' && <Hud ctl={ctl} onAgain={again} />}
     </>
   );

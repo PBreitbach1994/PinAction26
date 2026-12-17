@@ -275,6 +275,128 @@ kbd {
   padding: 0;
 }
 
+.account-bar {
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.account-bar a,
+.account-bar b {
+  color: var(--cyan);
+}
+.menu-row {
+  display: flex;
+  gap: 0.7rem;
+  width: min(320px, 100%);
+}
+.menu-row button {
+  flex: 1;
+}
+.error {
+  color: var(--bad);
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.6rem;
+}
+.stat {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  padding: 0.7rem;
+  text-align: center;
+}
+.stat-value {
+  font-size: 1.7rem;
+  font-weight: 900;
+}
+.stat-label {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.recent-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.4rem;
+  height: 120px;
+}
+.recent-bar {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  font-size: 0.75rem;
+}
+.recent-bar .bar {
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, var(--pink), #7b1f5a);
+}
+.game-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.game-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 6.5rem 1fr auto;
+  gap: 0.6rem;
+  text-align: left;
+  align-items: center;
+}
+.game-players {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+}
+.game-players .me {
+  color: var(--cyan);
+  font-weight: 700;
+}
+.game-status {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.game-status.in_progress {
+  color: var(--gold);
+}
+.history-detail {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  padding: 0.8rem;
+}
+.history-detail .scoreboard {
+  max-width: 100%;
+}
+.history-detail .score-row {
+  display: flex;
+  opacity: 1;
+}
+.history-head {
+  margin-bottom: 0.5rem;
+}
+.save-chip {
+  align-self: center;
+  font-size: 0.75rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  color: var(--muted);
+}
+.save-chip.ok {
+  color: var(--good);
+}
+.save-chip.warn {
+  color: var(--gold);
+}
+
 /* In-game HUD. */
 .hud {
   position: absolute;
@@ -790,4 +912,64 @@ button.bowl {
   kbd {
     display: none;
   }
+}
+
+/* Admin. */
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 0.5em 0.6em;
+  width: 100%;
+  resize: vertical;
+}
+.admin-add {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.5rem;
+  flex-wrap: wrap;
+}
+.ok {
+  color: var(--good);
+}
+.member-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.member {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-border);
+  flex-wrap: wrap;
+}
+.member-email {
+  font-weight: 700;
+  word-break: break-all;
+}
+.member-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.badge {
+  font-size: 0.7rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(45, 226, 230, 0.15);
+  color: var(--cyan);
+  margin-left: 0.3rem;
+}
+button.danger {
+  color: var(--bad);
+  border-color: rgba(248, 113, 113, 0.4);
 }

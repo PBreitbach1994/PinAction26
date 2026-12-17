@@ -7,6 +7,7 @@ import { App } from './ui/App';
 import { navigate, screen } from './ui/nav';
 import { settings, updateSettings } from './settings';
 import { sound } from './audio';
+import { refreshAccount, startSync } from './net/account';
 import './styles.css';
 
 const controller = signal<GameController | null>(null);
@@ -34,8 +35,10 @@ async function boot() {
     ctl.refreshView();
   });
 
-  // Start with a fresh rack on screen behind the menu.
-  ctl.start(settings.value.players, settings.value.patternId);
+  // A fresh rack on screen behind the menu (not a saved game).
+  ctl.start(settings.value.players, settings.value.patternId, { save: false, upload: false });
+  startSync();
+  void refreshAccount();
 
   let last = performance.now();
   const loop = (now: number) => {
@@ -53,6 +56,8 @@ async function boot() {
   // Any interaction unlocks audio (browser autoplay rules).
   window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 
+  if (new URLSearchParams(location.search).has('debug'))
+    (window as unknown as { __pinaction: unknown }).__pinaction = { info: () => ctl.debugInfo() };
   controller.value = ctl;
   navigate('menu');
 }

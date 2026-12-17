@@ -10,16 +10,17 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @pinaction/client",
-    "build": "npm run build -w @pinaction/client",
+    "build": "npm run build -w @pinaction/client && npm run build -w @pinaction/server",
     "preview": "npm run preview -w @pinaction/client",
     "test": "npm run test --workspaces --if-present",
-    "typecheck": "tsc -p packages/core && tsc -p apps/client",
+    "typecheck": "tsc -p packages/core && tsc -p apps/client && tsc -p apps/server",
     "tune": "npx tsx packages/core/scripts/tune.ts",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
-    "e2e": "npm run e2e -w @pinaction/client"
+    "e2e": "npm run e2e -w @pinaction/client",
+    "dev:server": "npm run dev -w @pinaction/server"
   },
   "engines": {
     "node": ">=20"

@@ -1,4 +1,5 @@
 import { gameStats, type Match } from '@pinaction/core';
+import { account } from '../net/account';
 
 export function Results({ match, onAgain, onMenu }: { match: Match; onAgain: () => void; onMenu: () => void }) {
   const rows = match.players.map((p) => ({ name: p.setup.name, ...gameStats(p.game) })).sort((a, b) => b.score - a.score);
@@ -33,6 +34,9 @@ export function Results({ match, onAgain, onMenu }: { match: Match; onAgain: () 
             ))}
           </tbody>
         </table>
+        <p class="muted small">
+          {account.value.status === 'signed-in' ? 'Saved to your history.' : 'Sign in to keep your games and build your average.'}
+        </p>
         <div class="setup-actions">
           <button onClick={onMenu}>Menu</button>
           <button class="primary big" onClick={onAgain}>

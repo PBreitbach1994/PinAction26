@@ -30,11 +30,20 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 760 } } },
     { name: 'phone', use: { ...devices['Pixel 7'] } },
   ],
+  // The game server (with a fresh database and dev sign-in) and the built game.
   webServer: external
     ? undefined
-    : {
-        command: 'npx vite preview --port 4173 --strictPort',
-        port: 4173,
-        reuseExistingServer: !process.env.CI,
-      },
+    : [
+        {
+          command: 'node e2e/start-server.mjs',
+          url: 'http://localhost:3000/api/health',
+          reuseExistingServer: !process.env.CI,
+          timeout: 120_000,
+        },
+        {
+          command: 'npx vite preview --port 4173 --strictPort',
+          port: 4173,
+          reuseExistingServer: !process.env.CI,
+        },
+      ],
 });

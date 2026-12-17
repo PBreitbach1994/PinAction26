@@ -1,6 +1,7 @@
 import { game, type GameController } from '../game/controller';
 import { settings, updateSettings } from '../settings';
 import { AimPanel } from './AimPanel';
+import { SaveChip } from './AccountBar';
 import { Celebration } from './Celebration';
 import { Meter } from './Meter';
 import { navigate } from './nav';
@@ -28,6 +29,7 @@ export function Hud({ ctl, onAgain }: { ctl: GameController; onAgain: () => void
       <div class="hud-top">
         <Scoreboard match={match} />
         <div class="hud-buttons">
+          <SaveChip />
           <button onClick={() => updateSettings({ sound: !s.sound })} aria-label={s.sound ? 'Mute' : 'Unmute'} title="Sound (M)">
             {s.sound ? '🔊' : '🔇'}
           </button>

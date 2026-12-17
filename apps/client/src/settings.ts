@@ -1,6 +1,9 @@
 import { signal, effect } from '@preact/signals';
 import type { PlayerSetup } from '@pinaction/core';
 
+/** A bowler in game setup; isMe marks the signed-in user. */
+export type SetupPlayer = PlayerSetup & { isMe?: boolean };
+
 export type Quality = 'low' | 'high';
 
 export interface Settings {
@@ -10,7 +13,7 @@ export interface Settings {
   showAimLine: boolean;
   quality: Quality;
   patternId: string;
-  players: PlayerSetup[];
+  players: SetupPlayer[];
 }
 
 const KEY = 'pinaction26.settings.v1';
@@ -22,7 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showAimLine: true,
   quality: 'high',
   patternId: 'house-40',
-  players: [{ name: 'Player 1', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false }],
+  players: [{ name: 'Player 1', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false, isMe: true }],
 };
 
 /** Merges stored settings over the defaults, ignoring anything malformed. */

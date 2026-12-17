@@ -1,3 +1,6 @@
+import { account } from '../net/account';
+import { loadLocalGame } from '../net/localGame';
+import { AccountBar } from './AccountBar';
 import { navigate } from './nav';
 
 const COMING = [
@@ -7,23 +10,42 @@ const COMING = [
   { icon: '🎳', title: 'Pro shop', text: "Today's real bowling balls, drilling layouts, and more oil patterns." },
 ];
 
-export function Menu() {
+export function Menu({ onResume }: { onResume: () => void }) {
+  const saved = loadLocalGame();
+  const a = account.value;
+  const signedIn = a.status === 'signed-in';
+  const isAdmin = a.status === 'signed-in' && a.user.admin;
+  // Signed in, but not on the player list: nothing to play until an admin adds them.
+  const locked = a.status === 'not-invited';
   return (
     <div class="screen menu">
       <h1 class="logo">
         PIN<span>ACTION</span>26
       </h1>
       <p class="tagline">3D bowling with real lane physics</p>
+      <AccountBar />
       <div class="menu-buttons">
-        <button class="primary big" onClick={() => navigate('setup')}>
-          Play
-        </button>
-        <button class="big" onClick={() => navigate('settings')}>
-          Settings
-        </button>
-        <button class="big" onClick={() => navigate('help')}>
-          How to play
-        </button>
+        {!locked && saved && (
+          <button class="primary big" onClick={onResume}>
+            Resume game <span class="small">({saved.players.map((p) => p.name).join(', ')})</span>
+          </button>
+        )}
+        {!locked && (
+          <button class={`${saved ? '' : 'primary '}big`} onClick={() => navigate('setup')}>
+            {saved ? 'New game' : 'Play'}
+          </button>
+        )}
+        {signedIn && (
+          <div class="menu-row">
+            <button onClick={() => navigate('profile')}>My stats</button>
+            <button onClick={() => navigate('history')}>History</button>
+          </div>
+        )}
+        {isAdmin && <button onClick={() => navigate('admin')}>Admin: player list</button>}
+        <div class="menu-row">
+          <button onClick={() => navigate('settings')}>Settings</button>
+          <button onClick={() => navigate('help')}>How to play</button>
+        </div>
       </div>
       <div class="coming">
         <h2>Coming soon</h2>

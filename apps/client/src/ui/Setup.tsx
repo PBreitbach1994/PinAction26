@@ -1,19 +1,38 @@
-import { BALLS, BOWLER_STYLES, COVERSTOCK_GRIP, OIL_PATTERNS, getOilPattern, type PlayerSetup } from '@pinaction/core';
-import { settings, updateSettings } from '../settings';
+import { useEffect } from 'preact/hooks';
+import { BALLS, BOWLER_STYLES, COVERSTOCK_GRIP, OIL_PATTERNS, getOilPattern } from '@pinaction/core';
+import { account } from '../net/account';
+import { settings, updateSettings, type SetupPlayer } from '../settings';
 import { navigate } from './nav';
 
 const MAX_PLAYERS = 4;
 
-export function Setup({ onStart }: { onStart: (players: PlayerSetup[], patternId: string) => void }) {
+export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId: string) => void }) {
   const s = settings.value;
   const players = s.players;
   const pattern = getOilPattern(s.patternId);
+  const a = account.value;
+  const user = a.status === 'signed-in' ? a.user : null;
 
-  const setPlayer = (i: number, patch: Partial<PlayerSetup>) =>
+  // Signed in for the first time: fill in the first bowler from the profile.
+  useEffect(() => {
+    if (!user || players.some((p) => p.isMe && p.name !== 'Player 1')) return;
+    const me = players.findIndex((p) => p.isMe);
+    const i = me < 0 ? 0 : me;
+    const prefs = user.preferences;
+    setPlayer(i, {
+      isMe: true,
+      name: user.displayName.slice(0, 16),
+      ...(prefs.styleId && { styleId: prefs.styleId }),
+      ...(prefs.hand && { hand: prefs.hand }),
+      ...(prefs.ballId && { ballId: prefs.ballId }),
+    });
+  }, [user?.id]);
+
+  const setPlayer = (i: number, patch: Partial<SetupPlayer>) =>
     updateSettings({ players: players.map((p, k) => (k === i ? { ...p, ...patch } : p)) });
   const addPlayer = () =>
     updateSettings({
-      players: [...players, { ...players[players.length - 1], name: `Player ${players.length + 1}` }],
+      players: [...players, { ...players[players.length - 1], name: `Player ${players.length + 1}`, isMe: false }],
     });
   const removePlayer = (i: number) => updateSettings({ players: players.filter((_, k) => k !== i) });
 
@@ -69,6 +88,18 @@ export function Setup({ onStart }: { onStart: (players: PlayerSetup[], patternId
                 </button>
               ))}
             </div>
+            {user && (
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={!!p.isMe}
+                  onChange={(e) =>
+                    updateSettings({ players: players.map((q, k) => ({ ...q, isMe: k === i ? e.currentTarget.checked : false })) })
+                  }
+                />
+                This is me (counts towards my stats)
+              </label>
+            )}
             <label class="check">
               <input type="checkbox" checked={p.bumpers} onChange={(e) => setPlayer(i, { bumpers: e.currentTarget.checked })} />
               Bumpers

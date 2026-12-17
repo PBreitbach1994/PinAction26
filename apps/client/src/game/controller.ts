@@ -14,6 +14,7 @@ import {
   SIM_DT,
   TimingMeter,
   cloneOilGrid,
+  toShotRecord,
   type Aim,
   type PlayerSetup,
   type Rapier,
@@ -26,6 +27,12 @@ import type { LaneScene } from '../render/laneScene';
 import { sound } from '../audio';
 import { settings } from '../settings';
 import { celebrationFor, type Celebration } from './celebrations';
+import { newLocalId, saveLocalGame, type LocalGame } from '../net/localGame';
+import { queue } from '../net/account';
+import type { GameDetail } from '../net/api';
+
+/** A bowler as the client knows them: the rules' setup plus "is this the signed-in user". */
+export type ClientPlayer = PlayerSetup & { isMe?: boolean };
 
 export type Phase = 'aiming' | 'swinging' | 'rolling' | 'result' | 'over';
 
@@ -50,7 +57,14 @@ export const game = {
 };
 
 const RESULT_PAUSE = 2.6; // seconds to show the result before the next ball
-const MAX_STEPS_PER_FRAME = 40;
+/**
+ * Slow devices: each frame may advance the physics by up to 0.25 s (60 fixed
+ * steps), so a device drawing only a few frames a second still plays close to
+ * real time. Physics always runs in fixed SIM_DT steps, so results don't depend
+ * on the frame rate.
+ */
+const MAX_FRAME_DT = 0.25;
+const MAX_STEPS_PER_FRAME = 60;
 
 /**
  * Runs a game: owns the Match (rules), the LaneSim (physics) and drives the
@@ -75,8 +89,87 @@ export class GameController {
     this.sim.onImpact = (_kind, strength) => sound.clack(strength);
   }
 
-  start(players: PlayerSetup[], patternId: string) {
-    this.match = new Match(players, patternId);
+  /** The game being played and how it is saved (null for the rack shown behind the menu). */
+  local: LocalGame | null = null;
+
+  /**
+   * Starts a new game. With `save`, the game is kept on this device after
+   * every ball; with `upload` it is also sent to the server.
+   */
+  start(players: ClientPlayer[], patternId: string, opts: { save: boolean; upload: boolean } = { save: true, upload: false }) {
+    this.local = opts.save
+      ? {
+          localId: newLocalId(),
+          patternId,
+          players: players.map((p) => ({ ...p })),
+          records: [],
+          synced: opts.upload,
+          startedAt: new Date().toISOString(),
+        }
+      : null;
+    if (this.local) {
+      saveLocalGame(this.local);
+      if (opts.upload) {
+        queue.push({
+          type: 'create',
+          localId: this.local.localId,
+          body: {
+            patternId,
+            players: players.map((p) => ({
+              name: p.name,
+              styleId: p.styleId,
+              hand: p.hand,
+              ballId: p.ballId,
+              bumpers: p.bumpers,
+              isMe: !!p.isMe,
+            })),
+          },
+        });
+      }
+    }
+    this.begin(new Match(players, patternId));
+  }
+
+  /** Continues a game saved on this device. */
+  resume(local: LocalGame) {
+    this.local = local;
+    this.begin(Match.restore(local.players, local.patternId, local.records));
+  }
+
+  /** Continues a game saved on the server (e.g. started on another device). */
+  resumeFromServer(detail: GameDetail) {
+    const local: LocalGame = {
+      localId: newLocalId(),
+      patternId: detail.patternId,
+      players: detail.players.map(({ slot: _slot, ...p }) => p),
+      records: detail.rolls,
+      synced: true,
+      startedAt: detail.createdAt,
+    };
+    queue.adopt(local.localId, detail.id);
+    saveLocalGame(local);
+    this.resume(local);
+  }
+
+  /** Gives up on a saved game that isn't loaded (e.g. before starting a new one). */
+  static abandonSaved(local: LocalGame) {
+    if (local.synced) queue.push({ type: 'abandon', localId: local.localId });
+    saveLocalGame(null);
+  }
+
+  /** Gives up on the current game (it stays in history as abandoned). */
+  abandon() {
+    const l = this.local;
+    if (l && !this.match?.isOver) {
+      if (l.synced) queue.push({ type: 'abandon', localId: l.localId });
+      saveLocalGame(null);
+    }
+    this.local = null;
+  }
+
+  private begin(match: Match) {
+    this.match = match;
+    const players = match.players.map((p) => p.setup);
     this.sim.setOil(this.match.oil);
     this.aims = players.map((p) => ({ ...getStyle(p.styleId).defaultAim }));
     game.lastShot.value = null;
@@ -197,7 +290,9 @@ export class GameController {
     const m = this.match!;
     const result = this.sim.result();
     const pinsBefore = m.pinsForNextBall().length;
-    const outcome: ShotOutcome = m.recordShot(result);
+    const record = toShotRecord(result);
+    const outcome: ShotOutcome = m.recordShotRecord(record);
+    this.persist(record, result.analysis);
     sound.stopRolling();
     const t = this.pendingThrow!;
     game.lastShot.value = { analysis: result.analysis, release: t.release, pinsDown: pinsBefore - result.standing.length, power: t.power };
@@ -212,9 +307,38 @@ export class GameController {
     this.bump();
   }
 
+  /** Saves the ball on this device and queues it for the server. */
+  private persist(record: ReturnType<typeof toShotRecord>, analysis: ShotAnalysis) {
+    const l = this.local;
+    if (!l) return;
+    l.records.push(record);
+    if (l.synced) {
+      queue.push({
+        type: 'roll',
+        localId: l.localId,
+        body: { seq: l.records.length - 1, record, throw: this.pendingThrow?.params, analysis: { ...analysis } },
+      });
+    }
+    // A finished game lives on in the server's history; nothing left to resume.
+    saveLocalGame(this.match!.isOver ? null : l);
+  }
+
+  /** Read-only numbers for debugging (exposed on window with ?debug). */
+  debugInfo() {
+    return {
+      phase: game.phase.value,
+      simTime: this.sim.time,
+      frames: this.frames,
+      settled: this.sim.isSettled(),
+      ball: this.sim.ballPose()?.position ?? null,
+    };
+  }
+  private frames = 0;
+
   /** Called once per animation frame. */
   frame(dt: number) {
-    dt = Math.min(dt, 0.1);
+    this.frames++;
+    dt = Math.min(dt, MAX_FRAME_DT);
     const phase = game.phase.value;
     if (phase === 'swinging') {
       const ended = this.meter.update(dt);
