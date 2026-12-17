@@ -152,3 +152,6 @@ export const attemptSchema = z
       .max(30),
   })
   .strict();
+
+export const createDuelSchema = z.object({ opponentId: z.uuid(), patternId }).strict();
+export const duelGameSchema = z.object({ styleId, hand, ballId }).strict();

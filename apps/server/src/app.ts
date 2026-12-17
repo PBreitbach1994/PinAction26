@@ -1,4 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import websocket from '@fastify/websocket';
+import * as duels from './duels';
+import { LiveRooms } from './live';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
 import type { Pool } from './db';
@@ -9,6 +12,8 @@ import * as challenges from './challenges';
 import { CloudflareSync } from './cloudflare';
 import {
   attemptSchema,
+  createDuelSchema,
+  duelGameSchema,
   buyBallSchema,
   challengeParams,
   enterEventSchema,
@@ -36,6 +41,8 @@ export interface AppOptions {
   policy: AccessPolicy;
   /** Keeps the Cloudflare Access email list in sync (optional). */
   cloudflare?: CloudflareSync;
+  /** How long a live game waits for a disconnected bowler before counting their balls as misses. */
+  liveForfeitAfterMs?: number;
   logger?: boolean;
 }
 
@@ -267,6 +274,78 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const { id } = challengeParams.parse(req.params);
     const def = challenges.findChallenge(id);
     return { leaderboard: await challenges.leaderboard(opts.pool, def.id) };
+  });
+
+  // --- Duels ("bowl now, compare later") ---
+  app.get('/api/players', async (req) => {
+    const user = await requireUser(req);
+    return { players: await duels.players(opts.pool, user.id, opts.policy.configAdmins, opts.policy.playerList) };
+  });
+
+  app.get('/api/duels', async (req) => {
+    const user = await requireUser(req);
+    return { duels: await duels.listDuels(opts.pool, user.id) };
+  });
+
+  app.post('/api/duels', async (req, reply) => {
+    const user = await requireUser(req);
+    const body = createDuelSchema.parse(req.body);
+    const id = await duels.createDuel(opts.pool, user.id, body.opponentId, body.patternId);
+    return reply.status(201).send({ id });
+  });
+
+  app.post('/api/duels/:id/game', async (req, reply) => {
+    const user = await requireUser(req);
+    const { id } = gameIdSchema.parse(req.params);
+    const setup = duelGameSchema.parse(req.body);
+    return reply.status(201).send({ id: await duels.duelGame(opts.pool, user.id, id, { name: user.displayName, ...setup }) });
+  });
+
+  app.post('/api/duels/:id/decline', async (req, reply) => {
+    const user = await requireUser(req);
+    const { id } = gameIdSchema.parse(req.params);
+    await duels.declineDuel(opts.pool, user.id, id);
+    return reply.status(204).send();
+  });
+
+  // --- Live rooms (WebSocket) ---
+  const live = new LiveRooms(opts.pool, { forfeitAfterMs: opts.liveForfeitAfterMs });
+  app.addHook('onClose', async () => live.close());
+  void app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+  void app.register(async (scoped) => {
+    scoped.get('/api/live', { websocket: true }, async (socket, req) => {
+      let user: User & { admin: boolean };
+      // Queue messages that arrive while we check who this is.
+      const early: unknown[] = [];
+      const onEarly = (data: Buffer) => early.push(data);
+      socket.on('message', onEarly);
+      try {
+        user = await requireUser(req);
+      } catch (err) {
+        socket.send(JSON.stringify({ t: 'error', message: (err as Error).message }));
+        socket.close(4401, 'Not signed in');
+        return;
+      }
+      socket.off('message', onEarly);
+      const who = { id: user.id, name: user.displayName };
+      const handle = (data: unknown) => {
+        let msg: unknown;
+        try {
+          msg = JSON.parse(String(data));
+        } catch {
+          socket.send(JSON.stringify({ t: 'error', message: 'Invalid message' }));
+          return;
+        }
+        void live.handle(socket, who, msg).catch((err: Error) => {
+          req.log.error(err);
+          socket.send(JSON.stringify({ t: 'error', message: 'Something went wrong' }));
+        });
+      };
+      socket.on('message', handle);
+      socket.on('close', () => live.disconnected(socket, user.id));
+      for (const m of early) handle(m);
+      socket.send(JSON.stringify({ t: 'hello', name: user.displayName }));
+    });
   });
 
   return app;

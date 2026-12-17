@@ -1,0 +1,215 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import type WebSocket from 'ws';
+import type { ShotRecord } from '@pinaction/core';
+import { createTestApp } from './helpers';
+
+let t: Awaited<ReturnType<typeof createTestApp>>;
+let app: FastifyInstance;
+beforeAll(async () => {
+  t = await createTestApp(true, false, { liveForfeitAfterMs: 150 });
+  app = t.app;
+});
+const open: WebSocket[] = [];
+// Close every test connection, or the server can't shut down.
+afterEach(() => {
+  for (const ws of open.splice(0)) ws.terminate();
+});
+afterAll(async () => t.close());
+
+/** A connected bowler: sends messages and waits for ones matching a test. */
+async function connect(user: string) {
+  const inbox: { t: string; [k: string]: unknown }[] = [];
+  const waiters: { test: (m: (typeof inbox)[number]) => boolean; resolve: (m: (typeof inbox)[number]) => void }[] = [];
+  // Listen from the first byte (onInit), so no early message is missed.
+  const ws: WebSocket = await app.injectWS(
+    '/api/live',
+    { headers: { 'x-test-user': user } },
+    {
+      onInit: (sock: WebSocket) =>
+        sock.on('message', (d) => {
+          const m = JSON.parse(String(d));
+          // A waiting test takes the message; otherwise it goes in the inbox.
+          // (Each message is consumed exactly once.)
+          const w = waiters.find((x) => x.test(m));
+          if (w) {
+            waiters.splice(waiters.indexOf(w), 1);
+            w.resolve(m);
+          } else inbox.push(m);
+        }),
+    },
+  );
+  open.push(ws);
+  return {
+    ws,
+    inbox,
+    send: (m: unknown) => ws.send(JSON.stringify(m)),
+    /** Next message (already received or coming) that matches. */
+    next(test: (m: (typeof inbox)[number]) => boolean, timeout = 3000) {
+      const idx = inbox.findIndex(test);
+      if (idx >= 0) return Promise.resolve(inbox.splice(idx, 1)[0]);
+      return new Promise<(typeof inbox)[number]>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`timed out waiting (inbox: ${JSON.stringify(inbox.map((m) => m.t))})`)), timeout);
+        waiters.push({ test, resolve: (m) => (clearTimeout(timer), resolve(m)) });
+      });
+    },
+    clear: () => inbox.splice(0),
+  };
+}
+type Client = Awaited<ReturnType<typeof connect>>;
+
+const setup = { styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark' };
+const throwParams = {
+  hand: 'right',
+  ballId: 'hybrid-benchmark',
+  laydownBoard: 14,
+  targetBoard: 10,
+  speedMph: 17,
+  revRpm: 350,
+  axisRotationDeg: 45,
+  axisTiltDeg: 14,
+  launchErrorDeg: 0,
+};
+const STRIKE: ShotRecord = { standing: [], placements: [], gutter: false, track: [] };
+const room = (c: Client) =>
+  c.next((m) => m.t === 'room') as unknown as Promise<{
+    room: {
+      code: string;
+      status: string;
+      current: number | null;
+      seq: number;
+      gameId: string;
+      seats: { name: string; isYou: boolean; connected: boolean }[];
+    };
+  }>;
+const shot = (seq: number, record: ShotRecord = STRIKE) => ({
+  t: 'shot',
+  seq,
+  throw: throwParams,
+  record,
+  analysis: { boardAtPins: 17.5 },
+});
+
+describe('live rooms', () => {
+  it('refuses people who are not signed in', async () => {
+    let first: string | null = null;
+    const ws: WebSocket = await app.injectWS(
+      '/api/live',
+      {},
+      { onInit: (sock: WebSocket) => sock.once('message', (d) => (first = String(d))) },
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect(JSON.parse(first!)).toMatchObject({ t: 'error', message: 'Not signed in' });
+    ws.terminate();
+  });
+
+  it('two bowlers create, join, take turns, and the game is saved for both', async () => {
+    const ann = await connect('ann@example.com');
+    ann.send({ t: 'create', patternId: 'house-40', lane: 3, setup });
+    const { room: r1 } = await room(ann);
+    expect(r1.seats).toHaveLength(1);
+    // Can't start alone.
+    ann.send({ t: 'start' });
+    expect((await ann.next((m) => m.t === 'error')).message).toMatch(/one more/);
+
+    const bob = await connect('bob@example.com');
+    bob.send({ t: 'join', code: r1.code.toLowerCase(), setup });
+    const { room: r2 } = await room(bob);
+    expect(r2.seats.map((s) => s.isYou)).toEqual([false, true]);
+    // Only the host starts.
+    bob.send({ t: 'start' });
+    expect((await bob.next((m) => m.t === 'error')).message).toMatch(/host/);
+    ann.clear();
+    bob.clear();
+    ann.send({ t: 'start' });
+    const started = await room(bob);
+    expect(started.room).toMatchObject({ status: 'playing', current: 0, seq: 0 });
+
+    // Bob can't bowl out of turn; Ann can't skip ahead.
+    bob.send(shot(0));
+    expect((await bob.next((m) => m.t === 'error')).message).toMatch(/your turn/);
+    ann.send(shot(3));
+    expect((await ann.next((m) => m.t === 'error')).message).toMatch(/Expected ball 0/);
+
+    // Ann strikes: both see the shot, and it's Bob's turn.
+    ann.send(shot(0));
+    const seen = await bob.next((m) => m.t === 'shot');
+    expect(seen.shot).toMatchObject({ seq: 0, seat: 0, record: STRIKE });
+    const after = await bob.next((m) => m.t === 'room' && (m.room as { seq: number }).seq === 1);
+    expect((after.room as { current: number }).current).toBe(1);
+
+    // An impossible ball is rejected by the rules.
+    bob.send(shot(1, { standing: [11 as never], placements: [], gutter: false, track: [] }));
+    expect((await bob.next((m) => m.t === 'error')).message).toBeTruthy();
+
+    // Bowl the rest: strikes all round (12 each). Ask the server whose turn it
+    // is each time: in the 10th frame a striker throws three in a row.
+    let current = 1;
+    for (let seq = 1; seq < 24; seq++) {
+      const who = current === 0 ? ann : bob;
+      who.send(shot(seq));
+      const snap = await who.next((m) => m.t === 'room' && (m.room as { seq: number }).seq === seq + 1);
+      current = (snap.room as { current: number | null }).current ?? -1;
+    }
+    await ann.next((m) => m.t === 'room' && (m.room as { status: string }).status === 'over');
+
+    // Saved for both, with each bowler's own slot as "me".
+    for (const user of ['ann@example.com', 'bob@example.com']) {
+      const games = (await app.inject({ method: 'GET', url: '/api/games', headers: { 'x-test-user': user } })).json().games;
+      const g = games[0];
+      expect(g.status).toBe('complete');
+      expect(g.players.map((p: { score: number }) => p.score)).toEqual([300, 300]);
+      expect(g.players.filter((p: { isMe: boolean }) => p.isMe)).toHaveLength(1);
+      const stats = (await app.inject({ method: 'GET', url: '/api/me/stats', headers: { 'x-test-user': user } })).json().stats;
+      expect(stats.highGame).toBe(300);
+    }
+    ann.ws.terminate();
+    bob.ws.terminate();
+  });
+
+  it('a bowler who drops out can rejoin and catch up; if they stay away their turn is forfeited', async () => {
+    const cy = await connect('cy@example.com');
+    cy.send({ t: 'create', patternId: 'house-40', lane: 0, setup });
+    const code = (await room(cy)).room.code;
+    let dee = await connect('dee@example.com');
+    dee.send({ t: 'join', code, setup });
+    await room(dee);
+    cy.send({ t: 'start' });
+    await cy.next((m) => m.t === 'room' && (m.room as { status: string }).status === 'playing');
+    cy.send(shot(0)); // strike, Dee's turn
+    await cy.next((m) => m.t === 'shot');
+
+    // Dee drops out and comes back: she gets the history.
+    dee.ws.terminate();
+    await new Promise((r) => setTimeout(r, 30));
+    dee = await connect('dee@example.com');
+    dee.send({ t: 'join', code, setup });
+    const history = await dee.next((m) => m.t === 'history');
+    expect((history.shots as unknown[]).length).toBe(1);
+
+    // Dee leaves for good: after the timeout her balls count as misses and play passes to Cy.
+    dee.ws.terminate();
+    const forfeit = await cy.next((m) => m.t === 'shot' && (m.shot as { forfeit?: boolean }).forfeit === true, 3000);
+    expect((forfeit.shot as { record: ShotRecord }).record.standing).toHaveLength(10);
+    await cy.next((m) => m.t === 'room' && (m.room as { current: number }).current === 0, 3000);
+    cy.ws.terminate();
+  });
+
+  it('a full room and an unknown code are refused', async () => {
+    const host = await connect('h0@example.com');
+    host.send({ t: 'create', patternId: 'house-40', lane: 0, setup });
+    const code = (await room(host)).room.code;
+    for (let i = 1; i <= 3; i++) {
+      const c = await connect(`h${i}@example.com`);
+      c.send({ t: 'join', code, setup });
+      await c.next((m) => m.t === 'room' && (m.room as { seats: unknown[] }).seats.length === i + 1);
+    }
+    const late = await connect('late@example.com');
+    late.send({ t: 'join', code, setup });
+    expect((await late.next((m) => m.t === 'error')).message).toMatch(/full/);
+    late.send({ t: 'join', code: 'ZZZZZ', setup });
+    expect((await late.next((m) => m.t === 'error')).message).toMatch(/No room/);
+    late.send({ t: 'nonsense' });
+    expect((await late.next((m) => m.t === 'error')).message).toMatch(/Invalid/);
+  });
+});

@@ -38,13 +38,14 @@ export const testAuth: Authenticator = async (req) => {
 
 export const CONFIG_ADMIN = 'boss@example.com';
 
-export async function createTestApp(signInConfigured = true, playerList = false) {
+export async function createTestApp(signInConfigured = true, playerList = false, extra: { liveForfeitAfterMs?: number } = {}) {
   const db = await createTestDb();
   const app = buildApp({
     pool: db.pool,
     authenticate: testAuth,
     signInConfigured,
     policy: { configAdmins: [CONFIG_ADMIN], playerList },
+    ...extra,
   });
   await app.ready();
   return {

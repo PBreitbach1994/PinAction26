@@ -2,6 +2,7 @@ import { frameTotals, gameStats, isGameComplete, Match, type PlayerSetup, type S
 import type { z } from 'zod';
 import { transaction, type Db, type Pool } from './db';
 import { onGameComplete } from './career';
+import { onDuelGameComplete } from './duels';
 import type { addRollSchema, createGameSchema, listGamesSchema, preferencesSchema } from './schemas';
 
 export { HttpError } from './errors';
@@ -109,10 +110,24 @@ interface PlayerRow {
 
 const toSetup = (p: PlayerRow): PlayerSetup => ({ name: p.name, styleId: p.style_id, hand: p.hand, ballId: p.ball_id, bumpers: p.bumpers });
 
-async function loadGame(db: Db, ownerId: string, gameId: string, lock = false) {
-  const { rows } = await db.query<GameRow>(
-    `select id, pattern_id, status, created_at, completed_at from games where id = $1 and owner_id = $2 ${lock ? 'for update' : ''}`,
-    [gameId, ownerId],
+/**
+ * Who is asking: the owner (may add balls), a participant (anyone bowling in
+ * the game: may read it), or the server itself (live rooms, which check turns
+ * and rules before writing).
+ */
+type Access = { owner: string } | { participant: string } | { trusted: true };
+
+async function loadGame(db: Db, access: Access, gameId: string, lock = false) {
+  const where =
+    'owner' in access
+      ? 'and owner_id = $2'
+      : 'participant' in access
+        ? 'and (owner_id = $2 or exists (select 1 from game_players gp where gp.game_id = games.id and gp.user_id = $2))'
+        : '';
+  const params = 'owner' in access ? [gameId, access.owner] : 'participant' in access ? [gameId, access.participant] : [gameId];
+  const { rows } = await db.query<GameRow & { owner_id: string }>(
+    `select id, owner_id, pattern_id, status, created_at, completed_at from games where id = $1 ${where} ${lock ? 'for update' : ''}`,
+    params,
   );
   // Someone else's game looks the same as no game.
   if (!rows[0]) throw new HttpError(404, 'Game not found');
@@ -128,8 +143,9 @@ async function loadGame(db: Db, ownerId: string, gameId: string, lock = false) {
   return { game: rows[0], players, rolls };
 }
 
-export async function getGame(db: Db, ownerId: string, gameId: string) {
-  const { game, players, rolls } = await loadGame(db, ownerId, gameId);
+export async function getGame(db: Db, userId: string, gameId: string) {
+  const ownerId = userId;
+  const { game, players, rolls } = await loadGame(db, { participant: userId }, gameId);
   const match = Match.restore(players.map(toSetup), game.pattern_id, rolls);
   return {
     id: game.id,
@@ -156,8 +172,18 @@ type AddRoll = z.infer<typeof addRollSchema>;
  * harmless.
  */
 export async function addRoll(pool: Pool, ownerId: string, gameId: string, input: AddRoll) {
+  return addRollWithAccess(pool, { owner: ownerId }, gameId, input);
+}
+
+/** For the server's own use (live rooms), after it has checked the turn. */
+export async function addRollTrusted(pool: Pool, gameId: string, input: AddRoll) {
+  return addRollWithAccess(pool, { trusted: true }, gameId, input);
+}
+
+async function addRollWithAccess(pool: Pool, access: Access, gameId: string, input: AddRoll) {
   return transaction(pool, async (c) => {
-    const { game, players, rolls } = await loadGame(c, ownerId, gameId, true);
+    const { game, players, rolls } = await loadGame(c, access, gameId, true);
+    const ownerId = game.owner_id;
     if (input.seq < rolls.length) {
       // jsonb reorders object keys, so compare both in one canonical form.
       if (JSON.stringify(normaliseRecord(rolls[input.seq])) === JSON.stringify(normaliseRecord(input.record)))
@@ -196,8 +222,9 @@ export async function addRoll(pool: Pool, ownerId: string, gameId: string, input
           [gameId, slot, s.score, s.strikes, s.spares, s.opens, s.splits, s.splitsConverted, s.gutters, s.firstBalls],
         );
       }
-      // Career games earn XP and may settle an event.
+      // Career games earn XP and may settle an event; duels may be decided.
       await onGameComplete(c, gameId, ownerId, gameStats(match.players[0].game));
+      await onDuelGameComplete(c, gameId);
     } else {
       await c.query(`update games set updated_at = now() where id = $1`, [gameId]);
     }
@@ -229,9 +256,9 @@ export async function abandonGame(db: Db, ownerId: string, gameId: string) {
 export async function listGames(db: Db, ownerId: string, q: z.infer<typeof listGamesSchema>) {
   const { rows } = await db.query<GameRow & { players: { slot: number; name: string; score: number | null; isMe: boolean }[] }>(
     `select g.id, g.pattern_id, g.status, g.created_at, g.completed_at,
-            json_agg(json_build_object('slot', p.slot, 'name', p.name, 'score', p.score, 'isMe', p.user_id is not null) order by p.slot) as players
+            json_agg(json_build_object('slot', p.slot, 'name', p.name, 'score', p.score, 'isMe', p.user_id = $1) order by p.slot) as players
        from games g join game_players p on p.game_id = g.id
-      where g.owner_id = $1
+      where (g.owner_id = $1 or exists (select 1 from game_players gp where gp.game_id = g.id and gp.user_id = $1))
         and ($2::text is null or g.status = $2)
         and ($3::timestamptz is null or g.created_at < $3)
       group by g.id

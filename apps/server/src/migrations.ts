@@ -144,4 +144,26 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    name: '005_online',
+    sql: `
+      -- "Bowl now, compare later": two players each bowl a game on the same pattern.
+      create table duels (
+        id uuid primary key default gen_random_uuid(),
+        challenger_id uuid not null references users(id) on delete cascade,
+        opponent_id uuid not null references users(id) on delete cascade,
+        pattern_id text not null,
+        status text not null default 'open' check (status in ('open', 'complete', 'declined')),
+        created_at timestamptz not null default now(),
+        completed_at timestamptz,
+        check (challenger_id <> opponent_id)
+      );
+      create index duels_challenger on duels (challenger_id, created_at desc);
+      create index duels_opponent on duels (opponent_id, created_at desc);
+      alter table games add column duel_id uuid references duels(id) on delete set null;
+      create unique index games_one_per_duel_player on games (duel_id, owner_id) where duel_id is not null and status <> 'abandoned';
+      -- Live games are bowled together; remember which room they came from.
+      alter table games add column live_room text;
+    `,
+  },
 ];
