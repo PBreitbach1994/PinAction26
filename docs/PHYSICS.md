@@ -16,77 +16,105 @@ always produce the same result (there is a test for this).
 | Release                             | `throw.ts`                   | Laydown board, target at the arrows, speed, revs, axis rotation and tilt |
 | Scoring                             | `scoring.ts`                 | Standard ten-pin scoring                                                 |
 
-## The ball model
+## The ball model (v2: rigid body with a real core)
 
-Where the ball touches the lane, its surface slides relative to the lane until
-the ball is fully rolling. The sliding speed is
+While the ball is on the lane it is integrated by hand (`ballDynamics.ts`,
+four substeps per physics step, only `+ - * /` and `sqrt` in the dynamics)
+so every term is visible:
 
-    slip = v + w x r        (r = vector from the centre to the contact point)
+1. **Inertia.** The ball has three principal moments from its published
+   specs: low RG along the pin axis, high RG = low + differential, and the
+   intermediate axis = high - intermediate differential (mass bias). Symmetric
+   cores have equal intermediate and high moments.
+2. **Layout.** The pin is placed `pinToPap` inches of arc from the PAP (the
+   bowler's spin axis at release) and turned around it by the drill angle.
+3. **Dynamics.** Angular momentum changes only by friction torque at the
+   contact patch; angular velocity is `w = I_world^-1 L`. With a lopsided core
+   `w` migrates inside the ball: that is axis migration, and the moving
+   contact ring is track flare. Nothing about flare is scripted.
+4. **Oil on the cover.** About 400 patches on the ball each carry oil. The
+   patch touching the lane exchanges oil with it; reactive covers soak oil in
+   over time. A flaring ball keeps rolling onto fresh, drier cover, which is
+   why flare adds hook.
+5. **Friction** (`contact.ts`) comes from the film-to-roughness ratio, the
+   tribologist's lambda: `film = lane oil x lane hold + 0.6 x ball oil`,
+   `lambda = film / (filmScale x roughness(grit))`, lubrication
+   `= 1 - exp(-lambda)`, and `mu = muDry(cover) x laneDry x (1 - lub) + muOil x lub`.
+   Sanded covers are rougher, so they need more oil to hydroplane: they read
+   the lane earlier.
+6. **Topography** adds gravity along the lane's cross slope.
 
-Friction opposes the slip with force `mu * m * g`, capped so it never more than
-cancels the slip in one step. The same force applied at the contact point also
-twists the ball. That single rule produces the three phases of a real shot:
+At the pin deck (or when it drops into a gutter) the ball is handed to
+Rapier with its full state (position, velocity, spin, orientation, inertia).
 
-1. **Skid**: in the oil `mu` is small, so the ball keeps sliding and the side
-   rotation the bowler put on it barely changes the direction.
-2. **Hook**: past the oil `mu` is large, and the sideways part of the slip
-   pushes the ball towards the pocket.
-3. **Roll**: once the slip reaches zero the ball rolls straight on.
+### Constants (`CONTACT` and `COVER_PHYSICS` in `contact.ts`)
 
-`mu` comes from the oil under the ball and the ball itself:
+| Constant                   | Value                                              | Meaning                                      |
+| -------------------------- | -------------------------------------------------- | -------------------------------------------- |
+| `muOil`                    | 0.012                                              | Friction through a full oil film             |
+| `filmScale`                | 0.2                                                | Oil per unit of lambda for a 2000-grit cover |
+| `muDry` (plastic .. solid) | 0.085 .. 0.235                                     | Dry-lane friction by coverstock              |
+| `absorbPerSecond`          | 0 .. 0.35                                          | How fast the cover soaks up oil              |
+| Lane surface               | synthetic 1.0 / wood 1.08 dry, 1.0 / 0.85 oil hold |                                              |
 
-    coverage = 1 - exp(-coverageRate * oilDepth)
-    mu = muDry * grip.dry * (1 - coverage) + muOil * grip.oil * coverage
+They were chosen with a sweep (house-shot lines for each style stay
+realistic, and effect sizes rank as the USBC ball motion study found:
+surface > coverstock > core) and can be fitted to real shots (below).
 
-`grip` combines coverstock, surface grit and differential (`ballGrip` in
-`balls.ts`). The moment of inertia comes from the RG (`I = m * RG^2`), so
-low-RG balls rev up and hook sooner.
+### What each factor does (all tested in `equipment.test.ts` and `physics.test.ts`)
 
-### Tuning constants (`LANE_PHYSICS` in `oil.ts`)
+| Factor                           | Effect in the model                                                  | Measured on a house shot |
+| -------------------------------- | -------------------------------------------------------------------- | ------------------------ |
+| Ball surface 500 vs 4000 grit    | Sanded reads earlier, hooks more                                     | ~9 boards                |
+| Coverstock (solid vs urethane)   | More dry friction, more absorption                                   | ~8 boards                |
+| Core flare (pin 4.5 in vs 1 in)  | More flare, more fresh cover, more hook                              | ~2 boards                |
+| Track flare                      | Strong reactive ~6.6 in, pearl ~4 in, urethane ~2 in, plastic < 1 in |                          |
+| Pin-to-PAP                       | Flare peaks at 3-4.5 in, little at 1 in or 6.5 in                    |                          |
+| Drill angle                      | Under a board for a symmetric core                                   | See below                |
+| Lane surface (wood vs synthetic) | Wood hooks more                                                      | > 1 board                |
+| Revs, speed, tilt, rotation      | More revs/rotation and less speed/tilt hook more                     |                          |
+| Hand                             | A left-hander is the exact mirror image                              | < 0.02 board             |
 
-| Constant            | Value | Why                                                                                                        |
-| ------------------- | ----- | ---------------------------------------------------------------------------------------------------------- |
-| `muOil`             | 0.02  | Ball barely hooks in the oil, so breakpoints land near the end of the pattern                              |
-| `muDry`             | 0.20  | Commonly cited dry-lane friction for reactive resin                                                        |
-| `coverageRate`      | 10    | The "hold" area outside the crown still skids; lower values made the ball hook at 24 ft on a 40 ft pattern |
-| `rollingResistance` | 0.006 | Small; most speed is lost while skidding                                                                   |
+**Drill angle** turns the pin around the spin axis. For a symmetric core
+that only shifts the phase of a fast spin, so this model finds a small
+effect. Bowlers report larger effects; whether they come from things not
+modelled here (the bowler's axis changing in the release, asymmetric
+cores' preferred spin axis, oil-ring effects) is exactly what measured
+shots can settle.
 
-They were chosen with `npm run tune`, which finds the pocket line for each
-bowler style on each pattern and reports breakpoint, entry angle, speed loss
-and strike rate.
+## Calibrating against real shots
 
-### Reference ranges the tests hold the model to
+"Exact" is not reachable for any bowling simulation: real oil is a film a
+few microns thick that moves, evaporates and soaks into covers differently
+from ball to ball. What is reachable is _measurably close_:
 
-| Behaviour                                           | Target                          | Test              |
-| --------------------------------------------------- | ------------------------------- | ----------------- |
-| Speed at the pins                                   | 78-92% of release speed         | `physics.test.ts` |
-| Tweener pocket line on a house shot                 | breakpoint 30-46 ft, entry 3-7° | `physics.test.ts` |
-| Hook responds to oil, revs, speed, tilt, coverstock | direction of change             | `physics.test.ts` |
-| Pocket hit at 6°                                    | strikes most of the time        | `physics.test.ts` |
-| Higher entry angle                                  | better carry than straight on   | `physics.test.ts` |
-| Nose hit and light hit                              | leave pins                      | `physics.test.ts` |
-| Left-hander                                         | exact mirror of right-hander    | `physics.test.ts` |
-| Rack at rest                                        | all ten stand indefinitely      | `pins.test.ts`    |
-| Tipped pin                                          | ≤ 6° rights itself, ≥ 9° falls  | `pins.test.ts`    |
+1. Record real shots with a ball-tracking system (Kegel Specto or similar):
+   speed, revs, axis rotation and tilt, board at the foul line and at the
+   arrows, breakpoint, board at the pins, entry angle and speed at the pins.
+   Note the ball, its layout and surface, the oil pattern and lane surface.
+2. Put them in a CSV (`docs/calibration-template.csv`).
+3. Run `npx tsx packages/core/scripts/calibrate.ts shots.csv`. It fits the
+   constants above to the shots and prints each shot's error before and
+   after. Adopt the fitted values in `contact.ts`, then re-run
+   `scripts/ratings.ts` and the tests.
 
-## Determinism
+The fitter is checked by a self-test (`calibrate.test.ts`): shots generated
+from secretly changed constants are fitted from the defaults, and the hidden
+constants come back within 5%.
 
-A fresh `LaneSim` given the same throws produces bit-identical results.
-Pin collisions are chaotic, though, and Rapier's internal ordering depends
-on which bodies the world has created and removed before, so the _same_
-shot on a simulation with a different history can leave different pins.
-Anything that must reproduce results (tests, server replays) uses a fresh
-simulation per game.
+## Ball ratings (0-100)
+
+Ratings are measured, not guessed (`ratingsMeasure.ts`): every ball is thrown
+through the physics on the same reference shot (a tweener on a fresh 40 ft
+house shot, benchmark layout, factory surface), and its hook (boards), length
+(breakpoint distance) and backend (entry angle) are scaled 0-100 across all
+balls. `scripts/ratings.ts` writes `ballRatings.ts`; a test re-measures them
+so they always match the physics. Published finishes with a compound or
+polish count as smoother than their sanding grit (see `catalogue.ts`).
 
 ## Equipment and lanes (Phase 3)
 
-- **Layout** (`balls.ts`): pin-to-PAP distance sets how much of the core's
-  differential becomes track flare (most at about 3 3/8 in); drill angle
-  shifts grip from the oil (low angles, earlier read) to the back end (high
-  angles, later and sharper). The benchmark layout (50° x 4 1/2 in)
-  reproduces the ball's rated behaviour exactly.
-- **Surface**: lower grit grips more in the oil, polish saves energy.
-- **Mass bias** adds a little back-end response for asymmetric cores.
+- **Layout, surface and mass bias**: see "The ball model" above.
 - **Topography** (`topography.ts`): tilt and crown add gravity along the
   slope across the lane, at most a few boards over a shot (USBC allows
   0.040 in of tilt). Each lane number has its own fixed character.
@@ -97,8 +125,12 @@ every pattern has a playable pocket line.
 
 ## Known limitations
 
-- Track flare and layout are modelled as friction multipliers, not by
-  simulating the ball's asymmetric inertia and axis migration.
+- Oil is not removed from the lane during a shot by the ball model; lane
+  breakdown between shots uses the rule in `applyBreakdown`.
+- Holes (finger and thumb) are not removed from the mass, and static
+  weights are ignored.
+- The friction model is phenomenological (lambda ratio) with fitted
+  constants, not a micro-scale contact simulation.
 - A straight-on pocket hit (0° entry) carries a little more often than in real
   bowling. Pin carry will be tuned further against the USBC pin carry study.
 - The oil patterns are simplified shapes, not reproductions of named patterns.

@@ -35,3 +35,26 @@ describe('ball catalogue', () => {
     expect(strong.boardAtPins - strong.boardAtArrows).toBeGreaterThan(spare.boardAtPins - spare.boardAtArrows + 5);
   });
 });
+
+describe('ball ratings', () => {
+  it('are up to date with the physics (re-run scripts/ratings.ts after physics changes)', async () => {
+    const { initPhysics, measureAllRatings, BALL_RATINGS } = await import('../src/index');
+    const fresh = measureAllRatings(await initPhysics());
+    expect(Object.keys(BALL_RATINGS).sort()).toEqual(Object.keys(fresh).sort());
+    for (const [id, r] of Object.entries(fresh)) {
+      for (const k of ['hook', 'length', 'backend'] as const)
+        expect(Math.abs(BALL_RATINGS[id][k] - r[k]), `${id} ${k}`).toBeLessThanOrEqual(1);
+    }
+  }, 60_000);
+
+  it('rank covers the way real balls rank: reactive > urethane > plastic for hook', async () => {
+    const { BALL_RATINGS, BALLS } = await import('../src/index');
+    const avg = (cover: string) => {
+      const xs = BALLS.filter((b) => b.coverstock === cover).map((b) => BALL_RATINGS[b.id].hook);
+      return xs.reduce((a, b) => a + b, 0) / xs.length;
+    };
+    expect(avg('solid-reactive')).toBeGreaterThan(avg('pearl-reactive'));
+    expect(avg('pearl-reactive')).toBeGreaterThan(avg('urethane'));
+    expect(avg('urethane')).toBeGreaterThan(avg('plastic'));
+  });
+});

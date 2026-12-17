@@ -1,0 +1,4 @@
+# One row per real shot. Ball ids are in packages/core/src/catalogue.ts (e.g. storm-ion-max).
+# Fill in what your tracker measured; leave the rest empty. Delete these comment lines' examples.
+id,hand,ball,pin_to_pap,drill_angle,grit,pattern,lane_surface,speed_mph,rev_rpm,axis_rotation,axis_tilt,laydown_board,arrows_board,breakpoint_board,breakpoint_ft,board_at_pins,entry_angle,speed_at_pins
+example-1,right,storm-ion-max,4.5,50,2000,house-40,synthetic,17.2,350,45,14,15,10,7,40,17.5,5.1,14.6
