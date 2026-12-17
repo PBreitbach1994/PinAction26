@@ -1,18 +1,19 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { ShotRecord } from '@pinaction/core';
-import { createTestApp } from './helpers';
+import { CONFIG_ADMIN, createTestApp } from './helpers';
 import { weekOf } from '../src/leagues';
 
 let t: Awaited<ReturnType<typeof createTestApp>>;
 let app: FastifyInstance;
+const pool = () => t.pool;
 beforeAll(async () => {
   t = await createTestApp();
   app = t.app;
 });
 afterAll(async () => t.close());
 
-const api = (method: 'GET' | 'POST', url: string, user: string, body?: unknown) =>
+const api = (method: 'GET' | 'POST' | 'DELETE', url: string, user: string, body?: unknown) =>
   app.inject({ method, url, payload: body as object, headers: { 'x-test-user': user } });
 const setup = { styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark' };
 const STRIKE: ShotRecord = { standing: [], placements: [], gutter: false, track: [] };
@@ -49,6 +50,8 @@ describe('leagues', () => {
       })
     ).json().id;
     expect((await api('POST', `/api/leagues/${id}/join`, 'bo@example.com')).statusCode).toBe(204);
+    // Both signed up before the season started.
+    await pool().query(`update league_members set joined_at = now() - interval '9 days' where league_id = $1`, [id]);
     // Ace bowls 300, Bo bowls 90 this week (week 2).
     const ace = (await api('POST', `/api/leagues/${id}/game`, 'ace@example.com', setup)).json().id;
     await bowl('ace@example.com', ace, game300);
@@ -165,5 +168,109 @@ describe('tournaments', () => {
     const done = (await api('GET', `/api/tournaments/${id}`, 'fay@example.com')).json().tournament;
     expect(done.rounds[0].matches[0]).toMatchObject({ player1: 'Fay', score1: 120, player2: 'Gus', score2: 90, handicap2: 117 });
     expect(done.champion).toBe('Gus');
+  });
+});
+
+describe('running a league', () => {
+  const mk = async (user: string, body: Record<string, unknown>) =>
+    (await api('POST', '/api/leagues', user, { name: 'L', patternId: 'house-40', gamesPerWeek: 1, ...body })).json().id as string;
+
+  it('someone joining mid-season starts next week, and weeks already bowled do not change', async () => {
+    // Started 8 days ago: week 2. Ann and Ben were there from week 1.
+    const id = await mk('ann@example.com', { startDate: day(-8), weeks: 4 });
+    await api('POST', `/api/leagues/${id}/join`, 'ben@example.com');
+    await pool().query(`update league_members set joined_at = now() - interval '8 days' where league_id = $1`, [id]);
+    const before = (await api('GET', `/api/leagues/${id}`, 'ann@example.com')).json().league.history;
+    expect(before.map((w: { week: number }) => w.week)).toEqual([2, 1]);
+
+    await api('POST', `/api/leagues/${id}/join`, 'cat@example.com');
+    const cat = (await api('GET', `/api/leagues/${id}`, 'cat@example.com')).json().league;
+    expect(cat).toMatchObject({ isMember: true, inThisWeek: false });
+    expect(cat.history).toEqual(before);
+    const res = await api('POST', `/api/leagues/${id}/game`, 'cat@example.com', setup);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/first league night is week 3/);
+  });
+
+  it('leaving is only before the season; the organiser deletes instead; admins can delete too', async () => {
+    const soon = await mk('ann@example.com', { startDate: day(3) });
+    await api('POST', `/api/leagues/${soon}/join`, 'ben@example.com');
+    expect((await api('GET', `/api/leagues/${soon}`, 'ben@example.com')).json().league.canLeave).toBe(true);
+    expect((await api('POST', `/api/leagues/${soon}/leave`, 'ben@example.com')).statusCode).toBe(204);
+    expect((await api('POST', `/api/leagues/${soon}/leave`, 'ann@example.com')).statusCode).toBe(409);
+
+    const going = await mk('ann@example.com', { startDate: day(-1) });
+    await api('POST', `/api/leagues/${going}/join`, 'ben@example.com');
+    expect((await api('POST', `/api/leagues/${going}/leave`, 'ben@example.com')).json().error).toMatch(/season has started/);
+    expect((await api('DELETE', `/api/leagues/${going}`, 'ben@example.com')).statusCode).toBe(403);
+    expect((await api('DELETE', `/api/leagues/${going}`, CONFIG_ADMIN)).statusCode).toBe(204);
+    expect((await api('GET', `/api/leagues/${going}`, 'ann@example.com')).statusCode).toBe(404);
+    expect((await api('DELETE', `/api/leagues/${soon}`, 'ann@example.com')).statusCode).toBe(204);
+  });
+
+  it('at the end of the season it shows the champion and every week', async () => {
+    const id = await mk('ann@example.com', { startDate: day(-1), weeks: 2 });
+    await api('POST', `/api/leagues/${id}/join`, 'ben@example.com');
+    const a = (await api('POST', `/api/leagues/${id}/game`, 'ann@example.com', setup)).json().id;
+    await bowl('ann@example.com', a, game300);
+    const b = (await api('POST', `/api/leagues/${id}/game`, 'ben@example.com', setup)).json().id;
+    await bowl('ben@example.com', b, game90);
+    // Move the season into the past (the games stay in week 1).
+    await pool().query(`update leagues set start_date = current_date - 20 where id = $1`, [id]);
+    await pool().query(`update league_members set joined_at = now() - interval '21 days' where league_id = $1`, [id]);
+    const l = (await api('GET', `/api/leagues/${id}`, 'ben@example.com')).json().league;
+    expect(l).toMatchObject({ finished: true, champion: 'Ann' });
+    expect(l.history.map((w: { week: number }) => w.week)).toEqual([2, 1]);
+    const p = l.history[1].pairs[0];
+    expect({ [p.a]: p.pointsA, [p.b]: p.pointsB }).toEqual({ Ann: 2, Ben: 0 });
+  });
+});
+
+describe('running a tournament', () => {
+  it('organiser awards a walkover for a stalled match; others cannot', async () => {
+    const id = (await api('POST', '/api/tournaments', 'org@example.com', { name: 'Stall Cup', patternId: 'house-40' })).json().id;
+    await api('POST', `/api/tournaments/${id}/join`, 'pat@example.com');
+    await api('POST', `/api/tournaments/${id}/start`, 'org@example.com');
+    const m = (await api('GET', `/api/tournaments/${id}`, 'pat@example.com')).json().tournament;
+    expect(m.canManage).toBe(false);
+    const match = m.rounds[0].matches[0];
+    const url = `/api/tournaments/${id}/matches/${match.id}/walkover`;
+    expect((await api('POST', url, 'pat@example.com', { winner: 1 })).statusCode).toBe(403);
+    expect((await api('POST', url, 'org@example.com', { winner: 3 })).statusCode).toBe(400);
+    expect((await api('POST', url, 'org@example.com', { winner: 2 })).statusCode).toBe(204);
+    const t = (await api('GET', `/api/tournaments/${id}`, 'org@example.com')).json().tournament;
+    expect(t).toMatchObject({ status: 'finished', champion: match.player2, canManage: true });
+    expect((await api('POST', url, 'org@example.com', { winner: 1 })).statusCode).toBe(409);
+  });
+
+  it('bowlers can drop out during sign-up only; the organiser can delete', async () => {
+    const id = (await api('POST', '/api/tournaments', 'org@example.com', { name: 'Drop Cup', patternId: 'house-40' })).json().id;
+    await api('POST', `/api/tournaments/${id}/join`, 'pat@example.com');
+    await api('POST', `/api/tournaments/${id}/join`, 'quin@example.com');
+    expect((await api('POST', `/api/tournaments/${id}/leave`, 'quin@example.com')).statusCode).toBe(204);
+    await api('POST', `/api/tournaments/${id}/start`, 'org@example.com');
+    expect((await api('POST', `/api/tournaments/${id}/leave`, 'pat@example.com')).statusCode).toBe(409);
+    expect((await api('DELETE', `/api/tournaments/${id}`, 'pat@example.com')).statusCode).toBe(403);
+    expect((await api('DELETE', `/api/tournaments/${id}`, 'org@example.com')).statusCode).toBe(204);
+    expect((await api('GET', `/api/tournaments/${id}`, 'org@example.com')).statusCode).toBe(404);
+  });
+});
+
+describe('online to-do', () => {
+  it('counts duels, league nights and tournament matches waiting for me', async () => {
+    const me = 'todo@example.com';
+    await api('GET', '/api/me', me);
+    expect((await api('GET', '/api/online/todo', me)).json().todo).toEqual({ duels: 0, leagues: 0, tournaments: 0, total: 0 });
+    const l = (await api('POST', '/api/leagues', me, { name: 'T', patternId: 'house-40', gamesPerWeek: 1, startDate: day(0) })).json().id;
+    const t = (await api('POST', '/api/tournaments', me, { name: 'T', patternId: 'house-40' })).json().id;
+    await api('POST', `/api/tournaments/${t}/join`, 'opp@example.com');
+    await api('POST', `/api/tournaments/${t}/start`, me);
+    const opp = (await api('GET', '/api/me', 'opp@example.com')).json().user.id;
+    await api('POST', '/api/duels', me, { opponentId: opp, patternId: 'house-40' });
+    expect((await api('GET', '/api/online/todo', me)).json().todo).toEqual({ duels: 1, leagues: 1, tournaments: 1, total: 3 });
+    // Bowl the league night: it drops off.
+    const g = (await api('POST', `/api/leagues/${l}/game`, me, setup)).json().id;
+    await bowl(me, g, game90);
+    expect((await api('GET', '/api/online/todo', me)).json().todo).toMatchObject({ leagues: 0, total: 2 });
   });
 });

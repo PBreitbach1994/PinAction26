@@ -214,7 +214,11 @@ function LeagueView({
           Join this league
         </button>
       )}
-      {l.isMember && running && (
+      {l.champion && <p class="champion">🏆 League champion: {l.champion}</p>}
+      {l.isMember && running && !l.inThisWeek && (
+        <p class="muted">You joined this week, so your first league night is next week. The weeks already under way stay as they were.</p>
+      )}
+      {l.isMember && running && l.inThisWeek && (
         <div class="league-week">
           <p>
             This week: {l.myGamesThisWeek.length ? l.myGamesThisWeek.join(', ') : 'no games yet'}
@@ -229,12 +233,15 @@ function LeagueView({
         </div>
       )}
       {message && <p class="error">{message.text}</p>}
-      {l.thisWeek && (
-        <>
-          <h4>Week {l.thisWeek.week} pairings</h4>
+      {l.history.map((w, i) => (
+        <details class="league-week-results" key={w.week} open={i === 0}>
+          <summary>
+            Week {w.week}
+            {w.week === l.week ? ' (this week)' : ''}
+          </summary>
           <ul class="pairings">
-            {l.thisWeek.pairs.map((p, i) => (
-              <li key={i}>
+            {w.pairs.map((p, j) => (
+              <li key={j}>
                 {p.b ? (
                   <>
                     {p.a} <b>{p.pointsA}</b> – <b>{p.pointsB}</b> {p.b}
@@ -245,8 +252,8 @@ function LeagueView({
               </li>
             ))}
           </ul>
-        </>
-      )}
+        </details>
+      ))}
       <h4>Standings</h4>
       <table class="league-table">
         <thead>
@@ -272,6 +279,39 @@ function LeagueView({
           ))}
         </tbody>
       </table>
+      <div class="challenge-actions">
+        {l.canLeave && (
+          <button
+            onClick={async () => {
+              if (!window.confirm(`Leave ${l.name}?`)) return;
+              try {
+                await api.leaveLeague(id);
+                onBack();
+              } catch (e) {
+                setMessage(errorOf(e));
+              }
+            }}
+          >
+            Leave league
+          </button>
+        )}
+        {l.isOrganiser && (
+          <button
+            class="danger"
+            onClick={async () => {
+              if (!window.confirm(`Delete ${l.name} for everyone? The games bowled stay in each bowler's history.`)) return;
+              try {
+                await api.deleteLeague(id);
+                onBack();
+              } catch (e) {
+                setMessage(errorOf(e));
+              }
+            }}
+          >
+            Delete league
+          </button>
+        )}
+      </div>
       <button onClick={onBack}>All leagues</button>
     </section>
   );
@@ -411,6 +451,7 @@ function TournamentView({
               Sign up
             </button>
           )}
+          {joined && <button onClick={act(() => api.leaveTournament(id))}>Drop out</button>}
           {t.isOrganiser && (
             <button class="primary" disabled={t.entrants.length < 2} onClick={act(() => api.startTournament(id))}>
               Start the tournament
@@ -436,7 +477,20 @@ function TournamentView({
               <h4>{r.name}</h4>
               <div class="bracket-matches">
                 {r.matches.map((m) => (
-                  <MatchCard m={m} handicap={t.handicap} key={m.id} />
+                  <MatchCard
+                    m={m}
+                    handicap={t.handicap}
+                    key={m.id}
+                    onWalkover={
+                      t.canManage && !m.winner && m.player1 && m.player2
+                        ? (side) => {
+                            const name = side === 1 ? m.player1 : m.player2;
+                            if (window.confirm(`Put ${name} through without the match being finished?`))
+                              void act(() => api.walkover(id, m.id, side))();
+                          }
+                        : undefined
+                    }
+                  />
                 ))}
               </div>
             </div>
@@ -454,12 +508,35 @@ function TournamentView({
           </ul>
         </>
       )}
+      {t.canManage && (
+        <div class="challenge-actions">
+          <button
+            class="danger"
+            onClick={async () => {
+              if (!window.confirm(`Delete ${t.name} for everyone? The games bowled stay in each bowler's history.`)) return;
+              try {
+                await api.deleteTournament(id);
+                onBack();
+              } catch (e) {
+                setMessage(errorOf(e));
+              }
+            }}
+          >
+            Delete tournament
+          </button>
+        </div>
+      )}
+      {t.canManage && t.status === 'running' && (
+        <p class="muted small">
+          Organiser: if a match has stalled because someone hasn't bowled, use "Walkover" to put the other bowler through.
+        </p>
+      )}
       <button onClick={onBack}>All tournaments</button>
     </section>
   );
 }
 
-function MatchCard({ m, handicap }: { m: BracketMatch; handicap: boolean }) {
+function MatchCard({ m, handicap, onWalkover }: { m: BracketMatch; handicap: boolean; onWalkover?: (side: 1 | 2) => void }) {
   const line = (name: string | null, score: number | null, hdcp: number) => (
     <div class={`bracket-line ${m.winner && m.winner === name ? 'won' : ''}`}>
       <span class="bracket-name">{name ?? (m.bye ? 'bye' : 'TBD')}</span>
@@ -473,6 +550,17 @@ function MatchCard({ m, handicap }: { m: BracketMatch; handicap: boolean }) {
     <div class={`bracket-match ${m.isMine ? 'mine' : ''}`}>
       {line(m.player1, m.score1, m.handicap1)}
       {line(m.player2, m.score2, m.handicap2)}
+      {onWalkover && (
+        <div class="walkover">
+          Walkover:
+          <button class="small" onClick={() => onWalkover(1)}>
+            {m.player1}
+          </button>
+          <button class="small" onClick={() => onWalkover(2)}>
+            {m.player2}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

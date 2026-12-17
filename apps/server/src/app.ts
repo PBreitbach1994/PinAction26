@@ -4,6 +4,7 @@ import * as duels from './duels';
 import * as leagues from './leagues';
 import * as tournaments from './tournaments';
 import { LiveRooms } from './live';
+import { onlineTodo } from './todo';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
 import type { Pool } from './db';
@@ -18,6 +19,7 @@ import {
   createLeagueSchema,
   createTournamentSchema,
   matchParams,
+  walkoverSchema,
   duelGameSchema,
   buyBallSchema,
   challengeParams,
@@ -331,6 +333,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await leagues.joinLeague(opts.pool, user.id, gameIdSchema.parse(req.params).id);
     return reply.status(204).send();
   });
+  app.post('/api/leagues/:id/leave', async (req, reply) => {
+    const user = await requireUser(req);
+    await leagues.leaveLeague(opts.pool, user.id, gameIdSchema.parse(req.params).id);
+    return reply.status(204).send();
+  });
+  app.delete('/api/leagues/:id', async (req, reply) => {
+    const user = await requireUser(req);
+    await leagues.deleteLeague(opts.pool, user.id, gameIdSchema.parse(req.params).id, user.admin);
+    return reply.status(204).send();
+  });
   app.post('/api/leagues/:id/game', async (req, reply) => {
     const user = await requireUser(req);
     const id = gameIdSchema.parse(req.params).id;
@@ -349,12 +361,33 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
   app.get('/api/tournaments/:id', async (req) => {
     const user = await requireUser(req);
-    return { tournament: await tournaments.tournamentDetail(opts.pool, user.id, gameIdSchema.parse(req.params).id) };
+    return { tournament: await tournaments.tournamentDetail(opts.pool, user.id, gameIdSchema.parse(req.params).id, user.admin) };
   });
   app.post('/api/tournaments/:id/join', async (req, reply) => {
     const user = await requireUser(req);
     await tournaments.joinTournament(opts.pool, user.id, gameIdSchema.parse(req.params).id);
     return reply.status(204).send();
+  });
+  app.post('/api/tournaments/:id/leave', async (req, reply) => {
+    const user = await requireUser(req);
+    await tournaments.leaveTournament(opts.pool, user.id, gameIdSchema.parse(req.params).id);
+    return reply.status(204).send();
+  });
+  app.delete('/api/tournaments/:id', async (req, reply) => {
+    const user = await requireUser(req);
+    await tournaments.deleteTournament(opts.pool, user.id, gameIdSchema.parse(req.params).id, user.admin);
+    return reply.status(204).send();
+  });
+  app.post('/api/tournaments/:id/matches/:matchId/walkover', async (req, reply) => {
+    const user = await requireUser(req);
+    const { id, matchId } = matchParams.parse(req.params);
+    const { winner } = walkoverSchema.parse(req.body);
+    await tournaments.awardWalkover(opts.pool, user.id, id, matchId, winner, user.admin);
+    return reply.status(204).send();
+  });
+  app.get('/api/online/todo', async (req) => {
+    const user = await requireUser(req);
+    return { todo: await onlineTodo(opts.pool, user.id) };
   });
   app.post('/api/tournaments/:id/start', async (req, reply) => {
     const user = await requireUser(req);

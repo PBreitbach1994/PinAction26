@@ -109,6 +109,14 @@ the table out of step. Tournament results are stored as they happen
 (`onTournamentGameComplete` runs in the same transaction as the final ball),
 because the winner has to move into the next round.
 
+Pairings for week _w_ include only bowlers who joined before week _w_
+started (anyone joining during week 1 counts for week 1). A bowler who
+joins mid-season starts the following week, and since leaving is only
+allowed before the season starts, the weeks already bowled never change.
+Organisers (and admins) can delete a league or tournament; games already
+bowled stay in each bowler's history. A stalled tournament match can be
+settled by the organiser with a walkover.
+
 ## Later work
 
 - **Physics replay on the server:** players would send `ThrowParams`; the

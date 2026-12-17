@@ -1,9 +1,9 @@
+import { useEffect, useState } from 'preact/hooks';
 import { account } from '../net/account';
+import { api } from '../net/api';
 import { loadLocalGame } from '../net/localGame';
 import { AccountBar } from './AccountBar';
 import { navigate } from './nav';
-
-const COMING = [{ icon: '📅', title: 'Leagues & tournaments', text: 'Weekly league nights with handicaps, plus bracket tournaments.' }];
 
 export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: () => void }) {
   const saved = loadLocalGame();
@@ -12,6 +12,15 @@ export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: 
   const isAdmin = a.status === 'signed-in' && a.user.admin;
   // Signed in, but not on the player list: nothing to play until an admin adds them.
   const locked = a.status === 'not-invited';
+  // Games waiting online (duels, league nights, tournament matches).
+  const [todo, setTodo] = useState(0);
+  useEffect(() => {
+    if (signedIn)
+      api.onlineTodo().then(
+        (t) => setTodo(t.total),
+        () => {},
+      );
+  }, [signedIn]);
   return (
     <div class="screen menu">
       <h1 class="logo">
@@ -41,7 +50,16 @@ export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: 
             <button onClick={() => navigate('challenges')}>🎯 Challenges</button>
           </div>
         )}
-        {signedIn && <button onClick={() => navigate('online')}>🌐 Online: live & duels</button>}
+        {signedIn && (
+          <button onClick={() => navigate('online')}>
+            🌐 Online: live, duels, leagues & tournaments
+            {todo > 0 && (
+              <span class="badge todo" title="Games waiting for you">
+                {todo} to bowl
+              </span>
+            )}
+          </button>
+        )}
         <button onClick={() => navigate('balls')}>🎳 Ball wall</button>
         {signedIn && (
           <div class="menu-row">
@@ -53,20 +71,6 @@ export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: 
         <div class="menu-row">
           <button onClick={() => navigate('settings')}>Settings</button>
           <button onClick={() => navigate('help')}>How to play</button>
-        </div>
-      </div>
-      <div class="coming">
-        <h2>Coming soon</h2>
-        <div class="coming-grid">
-          {COMING.map((c) => (
-            <div class="coming-card" key={c.title}>
-              <div class="coming-icon">{c.icon}</div>
-              <div>
-                <div class="coming-title">{c.title}</div>
-                <div class="coming-text">{c.text}</div>
-              </div>
-            </div>
-          ))}
         </div>
       </div>
     </div>

@@ -67,6 +67,47 @@ export async function joinTournament(db: Db, me: string, id: string) {
   }
 }
 
+/** Dropping out is only possible while sign-up is open. */
+export async function leaveTournament(db: Db, me: string, id: string) {
+  const t = (await db.query<{ status: string }>(`select status from tournaments where id = $1`, [id])).rows[0];
+  if (!t) throw new HttpError(404, 'Tournament not found');
+  if (t.status !== 'registration') throw new HttpError(409, 'The tournament has started; ask the organiser for a walkover instead');
+  await db.query(`delete from tournament_entrants where tournament_id = $1 and user_id = $2`, [id, me]);
+}
+
+async function requireOrganiser(db: Db, me: string, id: string, admin: boolean) {
+  const t = (await db.query<{ created_by: string; status: string }>(`select created_by, status from tournaments where id = $1`, [id]))
+    .rows[0];
+  if (!t) throw new HttpError(404, 'Tournament not found');
+  if (t.created_by !== me && !admin) throw new HttpError(403, 'Only the organiser can do that');
+  return t;
+}
+
+/** The organiser (or an admin) can delete a tournament. Its games stay in everyone's history. */
+export async function deleteTournament(db: Db, me: string, id: string, admin: boolean) {
+  await requireOrganiser(db, me, id, admin);
+  await db.query(`delete from tournaments where id = $1`, [id]);
+}
+
+/**
+ * The organiser decides a match that has stalled (someone never bowled):
+ * the chosen side goes through as if they had won.
+ */
+export async function awardWalkover(pool: Pool, me: string, id: string, matchId: string, winner: 1 | 2, admin: boolean) {
+  return transaction(pool, async (c) => {
+    await requireOrganiser(c, me, id, admin);
+    const m = (await c.query<MatchRow>(`select * from tournament_matches where id = $1 and tournament_id = $2 for update`, [matchId, id]))
+      .rows[0];
+    if (!m) throw new HttpError(404, 'Match not found');
+    if (m.winner) throw new HttpError(409, 'This match is already decided');
+    if (!m.player1 || !m.player2) throw new HttpError(409, 'Both bowlers must be known first');
+    const rounds = Number(
+      (await c.query<{ r: number }>(`select max(round)::int as r from tournament_matches where tournament_id = $1`, [id])).rows[0].r,
+    );
+    await advance(c, id, m.round, m.position, winner === 1 ? m.player1 : m.player2, rounds);
+  });
+}
+
 /** Seeds the entrants and builds the bracket. */
 export async function startTournament(pool: Pool, me: string, id: string) {
   return transaction(pool, async (c) => {
@@ -220,7 +261,7 @@ export async function onTournamentGameComplete(c: Db, gameId: string) {
 }
 
 /** The bracket, with names and scores. */
-export async function tournamentDetail(db: Db, me: string, id: string) {
+export async function tournamentDetail(db: Db, me: string, id: string, admin = false) {
   const t = (
     await db.query<{
       id: string;
@@ -266,6 +307,7 @@ export async function tournamentDetail(db: Db, me: string, id: string) {
     handicap: t.handicap,
     status: t.status,
     isOrganiser: t.created_by === me,
+    canManage: t.created_by === me || admin,
     champion: name(t.champion_id),
     entrants: entrants.map((e) => ({ name: e.name, seed: e.seed, average: e.average_at_start, isYou: e.user_id === me })),
     rounds: Array.from({ length: rounds }, (_, i) => ({

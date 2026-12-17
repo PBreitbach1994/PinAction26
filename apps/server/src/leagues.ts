@@ -23,6 +23,22 @@ export function weekOf(l: Pick<LeagueRow, 'start_date' | 'weeks'>, now = Date.no
   return Math.min(l.weeks + 1, Math.floor((now - start) / (7 * DAY)) + 1);
 }
 
+/** When week `w` starts. */
+export function weekStart(l: Pick<LeagueRow, 'start_date'>, w: number): number {
+  const start = Date.UTC(l.start_date.getUTCFullYear(), l.start_date.getUTCMonth(), l.start_date.getUTCDate());
+  return start + (w - 1) * 7 * DAY;
+}
+
+/**
+ * Who is in the pairings for week `w`: everyone who joined before that week
+ * started (anyone who joins during week 1 still counts for week 1). So a
+ * bowler who joins mid-season starts the next week, and the weeks already
+ * bowled never change.
+ */
+export function inWeek(l: Pick<LeagueRow, 'start_date'>, joinedAt: Date, w: number): boolean {
+  return w === 1 ? joinedAt.getTime() < weekStart(l, 2) : joinedAt.getTime() < weekStart(l, w);
+}
+
 export async function createLeague(
   db: Db,
   userId: string,
@@ -78,12 +94,27 @@ export async function joinLeague(db: Db, me: string, id: string) {
   await db.query(`insert into league_members (league_id, user_id) values ($1, $2) on conflict do nothing`, [id, me]);
 }
 
+/** Leaving is only before the season starts: after that it would change weeks already bowled. */
+export async function leaveLeague(db: Db, me: string, id: string) {
+  const l = await loadLeague(db, id);
+  if (l.created_by === me) throw new HttpError(409, 'You run this league: delete it instead');
+  if (weekOf(l) >= 1) throw new HttpError(409, 'The season has started; ask the organiser if you need to drop out');
+  await db.query(`delete from league_members where league_id = $1 and user_id = $2`, [id, me]);
+}
+
+/** The organiser (or an admin) can delete a league. Its games stay in everyone's history. */
+export async function deleteLeague(db: Db, me: string, id: string, admin: boolean) {
+  const l = await loadLeague(db, id);
+  if (l.created_by !== me && !admin) throw new HttpError(403, 'Only the organiser can delete this league');
+  await db.query(`delete from leagues where id = $1`, [id]);
+}
+
 /** Everything about a league: this week's pairings, standings, my games. */
 export async function leagueDetail(db: Db, me: string, id: string) {
   const l = await loadLeague(db, id);
   const members = (
-    await db.query<{ user_id: string; name: string }>(
-      `select m.user_id, u.display_name as name from league_members m join users u on u.id = m.user_id
+    await db.query<{ user_id: string; name: string; joined_at: Date }>(
+      `select m.user_id, u.display_name as name, m.joined_at from league_members m join users u on u.id = m.user_id
         where m.league_id = $1 order by m.joined_at, u.id`,
       [id],
     )
@@ -124,7 +155,7 @@ export async function leagueDetail(db: Db, me: string, id: string) {
       return { games: scoresIn(user, w), handicap: handicap(avg, l.handicap_base, l.handicap_pct), average: avg };
     };
     const pairs = roundRobin(
-      members.map((m) => m.user_id),
+      members.filter((m) => inWeek(l, m.joined_at, w)).map((m) => m.user_id),
       w,
     ).map(([a, b]) => {
       const ea = entry(a);
@@ -159,6 +190,9 @@ export async function leagueDetail(db: Db, me: string, id: string) {
     }))
     .sort((a, b) => b.points - a.points || b.pinsWithHandicap - a.pinsWithHandicap);
   const isMember = members.some((m) => m.user_id === me);
+  const mine = members.find((m) => m.user_id === me);
+  const finished = current > l.weeks;
+  const anyGames = standings.some((r) => r.points > 0 || r.pinsWithHandicap > 0);
   const myThisWeek = games.filter((g) => g.owner_id === me && g.league_week === current);
   return {
     id: l.id,
@@ -171,6 +205,14 @@ export async function leagueDetail(db: Db, me: string, id: string) {
     handicapPct: l.handicap_pct,
     week: current,
     isMember,
+    isOrganiser: l.created_by === me,
+    canLeave: isMember && l.created_by !== me && current < 1,
+    /** False for a member who joined this week: they start next week. */
+    inThisWeek: !!mine && current >= 1 && current <= l.weeks && inWeek(l, mine.joined_at, current),
+    finished,
+    champion: finished && anyGames ? standings[0].name : null,
+    /** Every week so far, newest first. */
+    history: [...weeks].reverse(),
     myHandicap:
       isMember && current >= 1 && current <= l.weeks ? handicap(averageBefore(me, current), l.handicap_base, l.handicap_pct) : null,
     myGamesThisWeek: myThisWeek.filter((g) => g.status === 'complete').map((g) => g.score),
@@ -189,11 +231,18 @@ export async function leagueGame(
 ) {
   return transaction(pool, async (c) => {
     const l = await loadLeague(c, id);
-    const isMember = await c.query(`select 1 from league_members where league_id = $1 and user_id = $2`, [id, me]);
-    if (!isMember.rowCount) throw new HttpError(403, 'Join the league first');
+    const member = (
+      await c.query<{ joined_at: Date }>(`select joined_at from league_members where league_id = $1 and user_id = $2`, [id, me])
+    ).rows[0];
+    if (!member) throw new HttpError(403, 'Join the league first');
     const week = weekOf(l);
     if (week < 1) throw new HttpError(409, `The league starts on ${l.start_date.toISOString().slice(0, 10)}`);
     if (week > l.weeks) throw new HttpError(409, 'This league has finished');
+    if (!inWeek(l, member.joined_at, week))
+      throw new HttpError(
+        409,
+        `You joined this week, so your first league night is week ${week + 1} (from ${new Date(weekStart(l, week + 1)).toISOString().slice(0, 10)})`,
+      );
     // One at a time; serialise per bowler and league.
     await c.query('select pg_advisory_xact_lock(hashtext($1))', [`${id}:${me}`]);
     const mine = (

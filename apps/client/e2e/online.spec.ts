@@ -94,3 +94,41 @@ test('a tournament: sign up, start, and the bracket shows the match', async ({ p
   await expect(page.locator('.bracket-match.mine')).toHaveCount(1);
   await expect(page.getByRole('button', { name: /Bowl your match vs/ })).toBeVisible();
 });
+
+test('the organiser settles a stalled match with a walkover; the menu shows games to bowl', async ({ page, browser }) => {
+  test.slow(); // two browsers
+  await openGame(page);
+  await page.getByRole('button', { name: /Online/ }).click();
+  await page.getByRole('tab', { name: 'Tournaments' }).click();
+  const name = `Walk ${Math.random().toString(36).slice(2, 6)}`;
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByRole('button', { name: 'Create tournament' }).click();
+  await expect(page.locator('.tournament-view h3')).toHaveText(name);
+
+  const rival = await bowler(browser, 'rival');
+  await rival.getByRole('button', { name: /Online/ }).click();
+  await rival.getByRole('tab', { name: 'Tournaments' }).click();
+  await rival.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Sign up' }).click();
+  await expect(rival.getByRole('button', { name: 'Drop out' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'All tournaments' }).click();
+  await page.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('button', { name: 'Start the tournament' }).click();
+
+  // The rival now has a match waiting: the menu says so.
+  await rival.getByRole('button', { name: 'All tournaments' }).click();
+  await rival.getByRole('button', { name: 'Back' }).click();
+  await expect(rival.locator('.badge.todo')).toHaveText('1 to bowl');
+  // Non-organisers get no walkover buttons.
+  await rival.getByRole('button', { name: /Online/ }).click();
+  await rival.getByRole('tab', { name: 'Tournaments' }).click();
+  await rival.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Open' }).click();
+  await expect(rival.locator('.bracket')).toBeVisible();
+  await expect(rival.locator('.walkover')).toHaveCount(0);
+
+  const rivalName = (await page.locator('.bracket-match .bracket-line').nth(1).locator('.bracket-name').textContent())!;
+  page.once('dialog', (d) => void d.accept());
+  await page.locator('.walkover').getByRole('button', { name: rivalName }).click();
+  await expect(page.locator('.champion')).toContainText(rivalName);
+  await expect(page.locator('.walkover')).toHaveCount(0);
+});

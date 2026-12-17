@@ -54,6 +54,12 @@ export interface LeagueDetail extends Omit<LeagueSummary, 'members' | 'joined'> 
   handicapBase: number;
   handicapPct: number;
   isMember: boolean;
+  isOrganiser: boolean;
+  canLeave: boolean;
+  inThisWeek: boolean;
+  finished: boolean;
+  champion: string | null;
+  history: { week: number; pairs: { a: string; b: string | null; pointsA: number; pointsB: number }[] }[];
   myHandicap: number | null;
   myGamesThisWeek: number[];
   myGameInProgress: string | null;
@@ -107,6 +113,7 @@ export interface TournamentDetail {
   handicap: boolean;
   status: 'registration' | 'running' | 'finished';
   isOrganiser: boolean;
+  canManage: boolean;
   champion: string | null;
   entrants: { name: string; seed: number | null; average: number | null; isYou: boolean }[];
   rounds: { round: number; name: string; matches: BracketMatch[] }[];
@@ -265,6 +272,12 @@ export const api = {
   league: (id: string) => request<{ league: LeagueDetail }>('GET', `/api/leagues/${id}`).then((r) => r.league),
   createLeague: (l: NewLeague) => request<{ id: string }>('POST', '/api/leagues', l).then((r) => r.id),
   joinLeague: (id: string) => request<void>('POST', `/api/leagues/${id}/join`),
+  leaveLeague: (id: string) => request<void>('POST', `/api/leagues/${id}/leave`),
+  deleteLeague: (id: string) => request<void>('DELETE', `/api/leagues/${id}`),
+  onlineTodo: () =>
+    request<{ todo: { duels: number; leagues: number; tournaments: number; total: number } }>('GET', '/api/online/todo').then(
+      (r) => r.todo,
+    ),
   leagueGame: (id: string, setup: Setup) => request<{ id: string }>('POST', `/api/leagues/${id}/game`, setup).then((r) => r.id),
 
   // Tournaments
@@ -273,6 +286,10 @@ export const api = {
   createTournament: (t: { name: string; patternId: string; handicap: boolean }) =>
     request<{ id: string }>('POST', '/api/tournaments', t).then((r) => r.id),
   joinTournament: (id: string) => request<void>('POST', `/api/tournaments/${id}/join`),
+  leaveTournament: (id: string) => request<void>('POST', `/api/tournaments/${id}/leave`),
+  deleteTournament: (id: string) => request<void>('DELETE', `/api/tournaments/${id}`),
+  walkover: (id: string, matchId: string, winner: 1 | 2) =>
+    request<void>('POST', `/api/tournaments/${id}/matches/${matchId}/walkover`, { winner }),
   startTournament: (id: string) => request<void>('POST', `/api/tournaments/${id}/start`),
   matchGame: (id: string, matchId: string, setup: Setup) =>
     request<{ id: string }>('POST', `/api/tournaments/${id}/matches/${matchId}/game`, setup).then((r) => r.id),

@@ -266,7 +266,7 @@ export class CloudflareSync {
       if (rows.length) await this.db.query('delete from cloudflare_outbox where email = any($1)', [rows.map((r) => r.email)]);
       this.snapshot = current;
       if (!this.lastSyncAt || this.lastError || append.length || remove.length)
-        console.log(`Cloudflare sync OK with ${this.target}: ${append.length} added, ${remove.length} removed.`);
+        console.warn(`Cloudflare sync OK with ${this.target}: ${append.length} added, ${remove.length} removed.`);
       this.lastSyncAt = new Date();
       this.lastError = null;
     } catch (err) {

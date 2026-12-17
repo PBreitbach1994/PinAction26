@@ -210,35 +210,6 @@ kbd {
 .menu-buttons button {
   width: min(320px, 100%);
 }
-.coming h2 {
-  font-size: 1rem;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-.coming-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 0.6rem;
-}
-.coming-card {
-  display: flex;
-  gap: 0.7rem;
-  padding: 0.8rem;
-  border-radius: var(--radius);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px dashed var(--panel-border);
-}
-.coming-icon {
-  font-size: 1.6rem;
-}
-.coming-title {
-  font-weight: 700;
-}
-.coming-text {
-  color: var(--muted);
-  font-size: 0.88rem;
-}
 
 .player-card {
   display: grid;
@@ -1372,4 +1343,31 @@ button.danger {
 }
 .bracket-line small {
   color: var(--muted);
+}
+
+.badge.todo {
+  background: var(--pink);
+  color: #fff;
+  font-weight: 700;
+}
+
+.league-week-results summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin: 0.4rem 0;
+}
+.walkover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.5rem;
+  border-top: 1px dashed var(--panel-border);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.walkover button {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.75rem;
+  min-height: 0;
 }
