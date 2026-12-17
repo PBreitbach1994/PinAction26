@@ -81,6 +81,35 @@ rebuilds the match from the saved balls with `Match.restore` and runs each
 new ball through the same rules, so it rejects impossible or out-of-turn
 balls and computes every score itself. Retries are idempotent (`seq`).
 
+**The server replays every ball.** The device sends the throw (aim, speed,
+revs, axis, release error, ball and its drilling) with its result. The
+server checks the throw is one the bowler's style and career limits can
+produce (`implausibleThrow`) and, in career games, that the ball is in the
+bowler's arsenal as drilled and surfaced. It then simulates the ball itself
+(`replayNextBall`, on worker threads: `apps/server/src/replayer.ts`) and
+saves its own result. The device's result is only a prediction. They agree
+because:
+
+- each ball runs on a brand-new physics world (`LaneSim.setPins` rebuilds
+  it), so nothing from earlier balls leaks in;
+- the state going into a ball (oil wear, where leftover pins stand, the
+  lane's tilt and surface from its number) comes from the saved records
+  and the game's lane, which both sides use;
+- the engine is Rapier's cross-platform deterministic build
+  (`@dimforge/rapier3d-deterministic-compat`), and our own ball model uses
+  only exactly specified maths (`dmath.ts`: fdlibm algorithms built from
+  `+ - * /` and `sqrt`; lint forbids `Math.sin` and friends in the
+  simulation).
+
+If they ever disagree, the server keeps its result (the device's is stored
+in `rolls.device_record` for diagnosis), the reply says `corrected`, and
+the game reloads from the server between balls with a notice (live rooms
+broadcast the server's result to everyone). A browser test bowls real balls
+in Chrome on a tilted wood lane and checks the server (Node) agrees on
+every one. What can't be checked is the timing itself: a perfectly timed
+release is a legitimate throw. Challenges are still scored from the
+device's results.
+
 **Who can play.** Cloudflare Access proves the email; the server checks it
 against the player list (`allowed_emails`) and `ADMIN_EMAILS`.
 
@@ -126,10 +155,3 @@ allowed before the season starts, the weeks already bowled never change.
 Organisers (and admins) can delete a league or tournament; games already
 bowled stay in each bowler's history. A stalled tournament match can be
 settled by the organiser with a walkover.
-
-## Later work
-
-- **Physics replay on the server:** players would send `ThrowParams`; the
-  server replays them with the same `LaneSim`. Replays must use a fresh
-  `LaneSim` per game: pin outcomes depend on the engine's internal
-  ordering, which depends on what that simulation has done before.

@@ -170,6 +170,7 @@ export interface GameSummary {
 export interface GameDetail {
   id: string;
   patternId: string;
+  lane: number;
   status: GameStatus;
   createdAt: string;
   players: (PlayerSetup & { slot: number; isMe: boolean })[];
@@ -178,6 +179,7 @@ export interface GameDetail {
 
 export interface NewGame {
   patternId: string;
+  lane: number;
   players: (PlayerSetup & { isMe: boolean })[];
 }
 
@@ -237,7 +239,13 @@ export const api = {
     request<{ games: GameSummary[] }>('GET', `/api/games?limit=${limit}${status ? `&status=${status}` : ''}`).then((r) => r.games),
   game: (id: string) => request<{ game: GameDetail }>('GET', `/api/games/${id}`).then((r) => r.game),
   createGame: (body: NewGame) => request<{ id: string }>('POST', '/api/games', body).then((r) => r.id),
-  addRoll: (id: string, body: RollBody) => request<{ duplicate: boolean; complete: boolean }>('POST', `/api/games/${id}/rolls`, body),
+  /** The reply's `record` is the ball as saved: the server's own replay of the throw. */
+  addRoll: (id: string, body: RollBody) =>
+    request<{ duplicate: boolean; complete: boolean; verified: boolean; corrected: boolean; record: ShotRecord }>(
+      'POST',
+      `/api/games/${id}/rolls`,
+      body,
+    ),
   abandon: (id: string) => request<void>('POST', `/api/games/${id}/abandon`),
   members: () => request<{ members: Member[]; playerList: boolean; cloudflare: CloudflareStatus }>('GET', '/api/admin/members'),
   cloudflareSync: () => request<{ cloudflare: CloudflareStatus }>('POST', '/api/admin/cloudflare/sync'),

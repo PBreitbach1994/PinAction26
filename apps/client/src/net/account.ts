@@ -18,6 +18,11 @@ export type AccountState =
 export const account = signal<AccountState>({ status: 'loading' });
 /** Balls waiting to be uploaded, and the last upload problem (if any). */
 export const saving = signal<{ pending: number; error: string | null }>({ pending: 0, error: null });
+/**
+ * Games (local ids) where the server's replay of a ball differed from what
+ * this device showed. The game controller reloads them from the server.
+ */
+export const corrections = signal<ReadonlySet<string>>(new Set());
 
 export async function refreshAccount() {
   try {
@@ -41,8 +46,8 @@ const QUEUE_KEY = 'pinaction26.saveQueue.v1';
 async function send(op: Op, serverId: string | undefined): Promise<SendResult> {
   try {
     if (op.type === 'create') return { ok: true, serverId: await api.createGame(op.body) };
-    if (op.type === 'roll') await api.addRoll(serverId!, op.body);
-    else await api.abandon(serverId!);
+    if (op.type === 'roll') return { ok: true, corrected: (await api.addRoll(serverId!, op.body)).corrected === true };
+    await api.abandon(serverId!);
     return { ok: true };
   } catch (err) {
     if (!(err instanceof ApiError)) return { retry: true, reason: String(err) };
@@ -73,6 +78,7 @@ export const queue = new SaveQueue({
     }
   },
   onChange: (s, err) => (saving.value = { pending: s.ops.length, error: err }),
+  onCorrected: (localId) => (corrections.value = new Set([...corrections.value, localId])),
 });
 
 /** Keep retrying uploads in the background and when the connection returns. */

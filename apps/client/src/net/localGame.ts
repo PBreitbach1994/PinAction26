@@ -1,4 +1,4 @@
-import type { LaneSurfaceId, LaneTopography, ShotRecord } from '@pinaction/core';
+import type { ShotRecord } from '@pinaction/core';
 import type { ClientPlayer } from '../game/session';
 
 /**
@@ -13,10 +13,8 @@ export interface LocalGame {
   /** Whether it is also being saved to the server. */
   synced: boolean;
   startedAt: string;
-  /** The lane's tilt and crown (absent = flat). */
-  topography?: LaneTopography;
-  /** The lane's surface (absent = synthetic). */
-  surfaceId?: LaneSurfaceId;
+  /** Lane 1-24 (its tilt, crown and surface); 0 or absent = flat. The server stores it too. */
+  lane?: number;
 }
 
 const KEY = 'pinaction26.currentGame.v1';

@@ -123,6 +123,26 @@ polish count as smoother than their sanding grit (see `catalogue.ts`).
 Tests check the direction of every effect (`equipment.test.ts`) and that
 every pattern has a playable pocket line.
 
+## Determinism (the server replays every ball)
+
+The same throw must knock down the same pins in every browser and on the
+server, so:
+
+- **Fresh world per ball.** `LaneSim.setPins` rebuilds the Rapier world, so a
+  ball's outcome can't depend on earlier balls (Rapier's contact caches and
+  island order otherwise carry over).
+- **Deterministic engine build:** `@dimforge/rapier3d-deterministic-compat`
+  (Rapier's docs: cross-platform determinism needs its `enhanced-determinism`
+  feature, which the plain npm packages are built without).
+- **Exactly specified maths.** `Math.sin`, `exp`, `atan2`, `hypot`, `pow` and
+  `**` may differ in the last bit between JavaScript engines. The simulation
+  uses `dmath.ts` instead (fdlibm's algorithms, built from operations IEEE 754
+  defines exactly); ESLint refuses the others in simulation files.
+  `test/dmath.test.ts` checks them against `Math` to ~1e-15.
+- `test/replay.test.ts` plays whole games the way the device does and
+  replays each ball from the saved records; the browser test
+  "the server's replay of every ball matches" compares Chrome with Node.
+
 ## Known limitations
 
 - Oil is not removed from the lane during a shot by the ball model; lane
@@ -133,7 +153,8 @@ every pattern has a playable pocket line.
   constants, not a micro-scale contact simulation.
 - A straight-on pocket hit (0° entry) carries a little more often than in real
   bowling. Pin carry will be tuned further against the USBC pin carry study.
-- The oil patterns are simplified shapes, not reproductions of named patterns.
+- The house patterns are simplified shapes; the named patterns (PBA, Kegel)
+  follow their published length, volume and ratio, not every load and buff.
 
 ## Bugs the tests guard against
 

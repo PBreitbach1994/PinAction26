@@ -35,6 +35,8 @@ export interface LiveShot {
   record: ShotRecord;
   analysis: Partial<ShotAnalysis> | null;
   forfeit?: boolean;
+  /** The server's replay differed from the thrower's device; `record` is the server's. */
+  corrected?: boolean;
 }
 
 export interface Setup {

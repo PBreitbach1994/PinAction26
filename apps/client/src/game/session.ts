@@ -6,8 +6,7 @@ import {
   createOilGrid,
   FLAT,
   getOilPattern,
-  laneSurfaceForLane,
-  topographyForLane,
+  laneConditions,
   getStyle,
   Match,
   maxChallengeScore,
@@ -15,6 +14,7 @@ import {
   toShotRecord,
   type BowlerStyle,
   type ChallengeDef,
+  type ShotRecord,
   type Layout,
   type LaneTopography,
   type LaneSurface,
@@ -104,11 +104,12 @@ export class MatchSession implements BowlSession {
     readonly match: Match,
     readonly players: ClientPlayer[],
     readonly local: LocalGame | null,
-    topography: LaneTopography = FLAT,
-    surface: LaneSurface = LANE_SURFACES.synthetic,
+    lane = 0,
   ) {
-    this.topography = topography;
-    this.surface = surface;
+    // The same conditions the server replays the throws on.
+    const c = laneConditions(lane);
+    this.topography = c.topography;
+    this.surface = c.surface;
   }
 
   get currentIndex() {
@@ -226,7 +227,10 @@ export class ChallengeSession implements BowlSession {
  */
 export class LiveSession implements BowlSession {
   readonly kind = 'live';
-  readonly match: Match;
+  match: Match;
+  private readonly patternId: string;
+  /** Every ball applied so far, in order. */
+  private records: ShotRecord[] = [];
   readonly players: ClientPlayer[];
   readonly topography: LaneTopography;
   readonly surface: LaneSurface;
@@ -241,9 +245,11 @@ export class LiveSession implements BowlSession {
         ? { ...me, name: s.name, styleId: s.styleId, hand: s.hand, isMe: true, bumpers: false }
         : { name: s.name, styleId: s.styleId, hand: s.hand, ballId: s.ballId, bumpers: false },
     );
+    this.patternId = room.patternId;
     this.match = new Match(this.players, room.patternId);
-    this.topography = room.lane ? topographyForLane(room.lane) : FLAT;
-    this.surface = room.lane ? laneSurfaceForLane(room.lane) : LANE_SURFACES.synthetic;
+    const c = laneConditions(room.lane);
+    this.topography = c.topography;
+    this.surface = c.surface;
     for (const shot of history) this.apply(shot);
   }
 
@@ -270,8 +276,21 @@ export class LiveSession implements BowlSession {
   apply(shot: LiveShot): ShotSummary {
     if (shot.seq !== this.seq) return { celebration: null, gutter: false };
     const outcome = this.match.recordShotRecord(shot.record);
+    this.records.push(shot.record);
     this.seq++;
     return { celebration: celebrationFor(outcome.events, outcome.streak, outcome.roll.pins), gutter: outcome.events.includes('gutter') };
+  }
+
+  /**
+   * The server kept a different result for one of my balls than this device
+   * showed: rebuild the game from that ball on. Any later balls come back
+   * from the server as it saves them.
+   */
+  correct(shot: LiveShot) {
+    if (shot.seq >= this.records.length) return;
+    this.records = [...this.records.slice(0, shot.seq), shot.record];
+    this.match = Match.restore(this.players, this.patternId, this.records);
+    this.seq = this.records.length;
   }
 
   /** My own shot: apply it and send it to the server. */

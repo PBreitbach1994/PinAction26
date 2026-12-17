@@ -31,11 +31,3 @@ Decisions so far:
 
 - Straight-on pocket hits carry a little too often; tune pin carry against
   the USBC pin carry study.
-- Server-side physics replay. Today the server applies the rules to each
-  ball (it rejects impossible pinfalls and computes every score) but trusts
-  which pins the client's physics knocked down. Replaying throws on the
-  server needs care: Rapier is
-  deterministic, but pin results depend on the simulation's history, so each
-  game must be simulated on a fresh `LaneSim` on both sides, and JavaScript's
-  `Math.sin`/`exp` can differ by a last bit between browsers; both need
-  handling before tournament scores are verified rather than trusted.

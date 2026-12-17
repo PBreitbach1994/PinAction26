@@ -47,6 +47,14 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
           </button>
         </div>
       </div>
+      {game.notice.value && (
+        <div class="notice" role="status">
+          <span>{game.notice.value}</span>
+          <button onClick={() => (game.notice.value = null)} aria-label="Dismiss">
+            ✕
+          </button>
+        </div>
+      )}
       {(phase === 'aiming' || phase === 'swinging') && <AimPanel ctl={ctl} />}
       <ShotInfo />
       <Celebration />

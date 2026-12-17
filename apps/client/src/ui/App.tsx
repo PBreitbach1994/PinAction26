@@ -1,4 +1,4 @@
-import { hashSeed, laneSurfaceForLane, topographyForLane, type ChallengeDef } from '@pinaction/core';
+import type { ChallengeDef } from '@pinaction/core';
 import { GameController } from '../game/controller';
 import { signedInUser } from '../net/account';
 import { api, type Career as CareerData, type Duel, type GameDetail } from '../net/api';
@@ -56,8 +56,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       {
         save: true,
         upload: !!user,
-        topography: lane ? topographyForLane(lane) : undefined,
-        surfaceId: lane ? laneSurfaceForLane(lane).id : undefined,
+        lane,
       },
     );
     again.run = () => start(settings.value.players, settings.value.patternId, settings.value.lane);
@@ -90,9 +89,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
           ballId: career.arsenal[0]?.ballId,
         },
       ],
-      // Each event game is on its own lane.
-      topography: topographyForLane(1 + (hashSeed(gameId) % 24)),
-      surfaceId: laneSurfaceForLane(1 + (hashSeed(gameId) % 24)).id,
+      // Each event game is on its own lane (set by the server).
     });
     again.run = () => navigate('career');
     again.label = 'Back to career';

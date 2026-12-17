@@ -2,12 +2,19 @@ import { getBall } from './balls';
 import { getStyle } from './bowler';
 import { releaseQuality } from './meter';
 import { ATTRIBUTE_MAX, ATTRIBUTE_MIN } from './career';
-import { laneSurfaceForLane, LANE_SURFACES } from './contact';
+import { laneSurfaceForLane, LANE_SURFACES, type LaneSurface } from './contact';
 import { cloneOilGrid } from './oil';
 import { toShotRecord, type Match, type ShotRecord } from './session';
 import { LaneSim, type Rapier } from './sim';
-import { FLAT, topographyForLane } from './topography';
+import { FLAT, topographyForLane, type LaneTopography } from './topography';
 import type { ThrowParams } from './throw';
+
+/** A lane's tilt, crown and surface from its number (0 = a flat synthetic practice lane). */
+export function laneConditions(lane: number): { topography: LaneTopography; surface: LaneSurface } {
+  return lane
+    ? { topography: topographyForLane(lane), surface: laneSurfaceForLane(lane) }
+    : { topography: FLAT, surface: LANE_SURFACES.synthetic };
+}
 
 /**
  * Server-side physics: replays the next ball of a match from the throw the
@@ -24,8 +31,9 @@ import type { ThrowParams } from './throw';
 export function replayNextBall(R: Rapier, match: Match, lane: number, t: ThrowParams): ShotRecord {
   const sim = new LaneSim(R, cloneOilGrid(match.oil));
   try {
-    sim.setTopography(lane ? topographyForLane(lane) : FLAT);
-    sim.setLaneSurface(lane ? laneSurfaceForLane(lane) : LANE_SURFACES.synthetic);
+    const c = laneConditions(lane);
+    sim.setTopography(c.topography);
+    sim.setLaneSurface(c.surface);
     sim.setBumpers(match.currentPlayer.setup.bumpers);
     sim.setPins(match.placementsForNextBall());
     return toShotRecord(sim.simulateShot(t));

@@ -21,8 +21,11 @@ export interface QueueState {
   failed: Record<string, string>;
 }
 
-/** Result of sending one operation. */
-export type SendResult = { ok: true; serverId?: string } | { retry: true; reason: string } | { reject: string };
+/**
+ * Result of sending one operation. `corrected`: the server replayed the
+ * ball's physics and its result differed from this device's (it keeps its own).
+ */
+export type SendResult = { ok: true; serverId?: string; corrected?: boolean } | { retry: true; reason: string } | { reject: string };
 
 export interface QueueDeps {
   send: (op: Op, serverId: string | undefined) => Promise<SendResult>;
@@ -30,6 +33,8 @@ export interface QueueDeps {
   save: (s: QueueState) => void;
   /** Called after each change (for "saving…" indicators). */
   onChange?: (s: QueueState, lastError: string | null) => void;
+  /** The server saved a different result for a ball of this game than the device showed. */
+  onCorrected?: (localId: string) => void;
 }
 
 export const emptyState = (): QueueState => ({ ops: [], serverIds: {}, failed: {} });
@@ -49,6 +54,11 @@ export class SaveQueue {
 
   serverId(localId: string): string | undefined {
     return this.state.serverIds[localId];
+  }
+
+  /** Operations still waiting to be sent for a game. */
+  pendingFor(localId: string): number {
+    return this.state.ops.filter((o) => o.localId === localId).length;
   }
 
   failure(localId: string): string | undefined {
@@ -99,6 +109,7 @@ export class SaveQueue {
         this.state.ops.shift();
         this.lastError = null;
         this.commit();
+        if (result.corrected) this.deps.onCorrected?.(op.localId);
       } else if ('retry' in result) {
         this.lastError = result.reason;
         this.commit();

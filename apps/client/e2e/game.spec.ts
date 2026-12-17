@@ -75,3 +75,56 @@ test('the coach finds a line in a background worker', async ({ page }) => {
   await expect(page.locator('.coach-tip')).toContainText(/Aim at board|No pocket line/, { timeout: SLOW ? 120_000 : 30_000 });
   expect(errors).toEqual([]);
 });
+
+test("the server's replay of every ball matches what this browser showed", async ({ page }) => {
+  test.slow();
+  const replies: { verified: boolean; corrected: boolean; record: { standing: number[] } }[] = [];
+  page.on('response', async (r) => {
+    if (/\/api\/games\/[^/]+\/rolls$/.test(r.url()) && r.request().method() === 'POST') replies.push(await r.json());
+  });
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
+  // Lane 15: a wood lane with its own tilt and crown, so all the lane physics is in play.
+  await page.getByLabel('Lane').selectOption('15');
+  await page.getByRole('button', { name: 'Start game' }).click();
+  for (let ball = 1; ball <= 4; ball++) {
+    await bowl(page);
+    await expect.poll(() => replies.length, { timeout: SLOW ? 150_000 : 45_000 }).toBe(ball);
+  }
+  for (const r of replies) expect(r).toMatchObject({ verified: true, corrected: false });
+  // The pins really were knocked down (this isn't comparing four gutter balls).
+  expect(replies.some((r) => r.record.standing.length < 10)).toBe(true);
+  await expect(page.locator('.notice')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("if the device's result ever differs, the server's wins and the game shows it", async ({ page }) => {
+  test.slow();
+  // Make this device "claim" a strike on its first ball (as a buggy or tampered device might).
+  await page.route(/\/api\/games\/[^/]+\/rolls$/, async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.seq === 0) body.record = { standing: [], placements: [], gutter: false, track: body.record.track };
+    await route.continue({ postData: JSON.stringify(body) });
+  });
+  const saved: { corrected: boolean; record: { standing: number[] } }[] = [];
+  page.on('response', async (r) => {
+    if (/\/rolls$/.test(r.url()) && r.request().method() === 'POST') saved.push(await r.json());
+  });
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
+  await page.getByRole('button', { name: 'Start game' }).click();
+  await bowl(page);
+  await expect.poll(() => saved.length, { timeout: SLOW ? 150_000 : 45_000 }).toBe(1);
+  const server = saved[0];
+  if (server.record.standing.length === 0) {
+    // The ball really was a strike: nothing to correct, nothing to show.
+    expect(server.corrected).toBe(false);
+  } else {
+    expect(server.corrected).toBe(true);
+    await expect(page.locator('.notice')).toContainText("server's result", { timeout: SLOW ? 60_000 : 20_000 });
+    // The scoreboard shows the server's first ball, not a strike.
+    const first = page.locator('.score-row').first().locator('.frame').first().locator('.ball').first();
+    await expect(first).toHaveText(String(10 - server.record.standing.length).replace(/^0$/, '-'));
+  }
+  expect(errors).toEqual([]);
+});

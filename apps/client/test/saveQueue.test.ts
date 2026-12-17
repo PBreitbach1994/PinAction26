@@ -3,7 +3,7 @@ import type { ShotRecord } from '@pinaction/core';
 import { SaveQueue, type Op, type QueueState, type SendResult } from '../src/net/saveQueue';
 
 const record: ShotRecord = { standing: [], placements: [], gutter: false, track: [] };
-const create = (localId: string): Op => ({ type: 'create', localId, body: { patternId: 'house-40', players: [] } });
+const create = (localId: string): Op => ({ type: 'create', localId, body: { patternId: 'house-40', lane: 0, players: [] } });
 const roll = (localId: string, seq: number): Op => ({ type: 'roll', localId, body: { seq, record } });
 
 /** A fake server and storage. `responses` decides what each send returns. */
@@ -114,5 +114,19 @@ describe('save queue', () => {
     q.push(create('a'));
     await Promise.all([q.flush(), q.flush(), q.flush()]);
     expect(calls).toBe(1);
+  });
+
+  it("reports games where the server kept a different result, and counts what's still to send per game", async () => {
+    const t = setup((op) => (op.type === 'roll' && op.body.seq === 1 ? { ok: true, corrected: true } : { ok: true }));
+    const corrected: string[] = [];
+    const q = new SaveQueue({ ...t.deps, onCorrected: (id) => corrected.push(id) });
+    q.push(create('a'));
+    q.push(roll('a', 0));
+    q.push(roll('a', 1));
+    q.push(create('b'));
+    expect(q.pendingFor('a')).toBeGreaterThan(0);
+    await q.flush();
+    expect(corrected).toEqual(['a']);
+    expect(q.pendingFor('a')).toBe(0);
   });
 });

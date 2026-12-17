@@ -1,4 +1,4 @@
-import { batch, signal } from '@preact/signals';
+import { batch, effect, signal } from '@preact/signals';
 import {
   BOARDS,
   createOilGrid,
@@ -15,9 +15,6 @@ import {
   TimingMeter,
   type Aim,
   type ChallengeDef,
-  type LaneTopography,
-  type LaneSurfaceId,
-  LANE_SURFACES,
   type Rapier,
   type ReleaseQuality,
   type ShotAnalysis,
@@ -29,7 +26,8 @@ import { settings } from '../settings';
 import type { Celebration } from './celebrations';
 import { Coach, coachRequest, type CoachReply } from './coach';
 import { newLocalId, saveLocalGame, type LocalGame } from '../net/localGame';
-import { queue } from '../net/account';
+import { corrections, queue, saving } from '../net/account';
+import { api } from '../net/api';
 import type { GameDetail } from '../net/api';
 import {
   bagFor,
@@ -66,6 +64,8 @@ export const game = {
   lastShot: signal<LastShot | null>(null),
   celebration: signal<(Celebration & { id: number }) | null>(null),
   coach: signal<string | null>(null),
+  /** A message for the player that isn't about one shot (e.g. the server corrected a result). */
+  notice: signal<string | null>(null),
   coaching: signal(false),
 };
 
@@ -103,6 +103,46 @@ export class GameController {
   ) {
     this.sim = new LaneSim(R, createOilGrid(getOilPattern('house-40')));
     this.sim.onImpact = (_kind, strength) => sound.clack(strength);
+    // When the server corrects a ball of the current game, reload it (between balls).
+    effect(() => {
+      void corrections.value;
+      void saving.value;
+      this.resyncIfCorrected();
+    });
+  }
+
+  private resyncing = false;
+
+  /**
+   * The server replays every throw and keeps its own result. The two agree
+   * (the simulation is deterministic), but if they ever don't, the server's
+   * copy wins: once this game has nothing left to upload and the player is
+   * between balls, reload it from the server.
+   */
+  private resyncIfCorrected() {
+    const s = this.session;
+    if (!(s instanceof MatchSession) || !s.local || this.resyncing) return;
+    const localId = s.local.localId;
+    const serverId = queue.serverId(localId);
+    if (!corrections.value.has(localId) || !serverId || queue.pendingFor(localId) > 0) return;
+    if (game.phase.value !== 'aiming' && game.phase.value !== 'over') return;
+    this.resyncing = true;
+    corrections.value = new Set([...corrections.value].filter((id) => id !== localId));
+    // Keep what the server doesn't store: bags and career bowlers.
+    const extras = s.players.map((p) => ({ bag: p.bag, bowler: p.bowler }));
+    api
+      .game(serverId)
+      .then((detail) => {
+        if (this.session !== s) return;
+        this.resumeFromServer(detail, { players: extras });
+        game.notice.value =
+          "The server's replay of a ball came out differently from this device's, so the scoreboard now shows the server's result.";
+      })
+      .catch(() => {
+        // Try again on the next change.
+        corrections.value = new Set([...corrections.value, localId]);
+      })
+      .finally(() => (this.resyncing = false));
   }
 
   /** The current game's rules, when a game (not a challenge) is being bowled. */
@@ -124,7 +164,18 @@ export class GameController {
   /** A shot arrived from the server. Other bowlers' shots are replayed here. */
   receiveShot(shot: LiveShot) {
     const s = this.session;
-    if (!(s instanceof LiveSession) || shot.seq < s.seq) return; // ours, or already applied
+    if (!(s instanceof LiveSession)) return;
+    if (shot.seq < s.seq) {
+      // Ours, already shown. If the server's replay came out differently, it wins.
+      if (shot.corrected) {
+        s.correct(shot);
+        this.remoteQueue = this.remoteQueue.filter((q) => q.seq >= s.seq);
+        game.notice.value = "The server's replay of your ball came out differently, so the scoreboard now shows the server's result.";
+        if (game.phase.value === 'aiming' || game.phase.value === 'waiting') this.prepareBall();
+        else this.bump();
+      }
+      return;
+    }
     this.remoteQueue.push(shot);
   }
 
@@ -187,7 +238,7 @@ export class GameController {
   start(
     players: ClientPlayer[],
     patternId: string,
-    opts: { save: boolean; upload: boolean; topography?: LaneTopography; surfaceId?: LaneSurfaceId } = { save: true, upload: false },
+    opts: { save: boolean; upload: boolean; lane?: number } = { save: true, upload: false },
   ) {
     const local: LocalGame | null = opts.save
       ? {
@@ -197,8 +248,7 @@ export class GameController {
           records: [],
           synced: opts.upload,
           startedAt: new Date().toISOString(),
-          topography: opts.topography,
-          surfaceId: opts.surfaceId,
+          lane: opts.lane ?? 0,
         }
       : null;
     if (local) {
@@ -209,6 +259,7 @@ export class GameController {
           localId: local.localId,
           body: {
             patternId,
+            lane: opts.lane ?? 0,
             players: players.map((p) => ({
               name: p.name,
               styleId: p.styleId,
@@ -221,22 +272,12 @@ export class GameController {
         });
       }
     }
-    this.begin(
-      new MatchSession(new Match(players, patternId), players, local, opts.topography, LANE_SURFACES[opts.surfaceId ?? 'synthetic']),
-    );
+    this.begin(new MatchSession(new Match(players, patternId), players, local, opts.lane ?? 0));
   }
 
   /** Continues a game saved on this device. */
   resume(local: LocalGame) {
-    this.begin(
-      new MatchSession(
-        Match.restore(local.players, local.patternId, local.records),
-        local.players,
-        local,
-        local.topography,
-        LANE_SURFACES[local.surfaceId ?? 'synthetic'],
-      ),
-    );
+    this.begin(new MatchSession(Match.restore(local.players, local.patternId, local.records), local.players, local, local.lane ?? 0));
   }
 
   /**
@@ -244,10 +285,7 @@ export class GameController {
    * a career game). `players` can add what the server doesn't store (bags,
    * career attributes).
    */
-  resumeFromServer(
-    detail: GameDetail,
-    extra: { players?: Partial<ClientPlayer>[]; topography?: LaneTopography; surfaceId?: LaneSurfaceId } = {},
-  ) {
+  resumeFromServer(detail: GameDetail, extra: { players?: Partial<ClientPlayer>[] } = {}) {
     const local: LocalGame = {
       localId: newLocalId(),
       patternId: detail.patternId,
@@ -255,8 +293,7 @@ export class GameController {
       records: detail.rolls,
       synced: true,
       startedAt: detail.createdAt,
-      topography: extra.topography,
-      surfaceId: extra.surfaceId,
+      lane: detail.lane,
     };
     queue.adopt(local.localId, detail.id);
     saveLocalGame(local);
@@ -275,6 +312,8 @@ export class GameController {
   }
 
   private begin(session: BowlSession) {
+    // A game reloaded because of a correction keeps its notice; anything else clears it.
+    if (!(session instanceof MatchSession && this.resyncing)) game.notice.value = null;
     this.session = session;
     this.sim.setOil(session.oil);
     this.sim.setTopography(session.topography ?? FLAT);
@@ -324,6 +363,7 @@ export class GameController {
       game.coach.value = null;
       game.meter.value = { phase: 'idle', position: 0, power: 0 };
     });
+    this.resyncIfCorrected();
     this.scene.setBall(this.currentBall().ballId);
     this.scene.setCamera('aim');
     this.refreshAim();
