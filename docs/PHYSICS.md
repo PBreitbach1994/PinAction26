@@ -78,12 +78,27 @@ shot on a simulation with a different history can leave different pins.
 Anything that must reproduce results (tests, server replays) uses a fresh
 simulation per game.
 
+## Equipment and lanes (Phase 3)
+
+- **Layout** (`balls.ts`): pin-to-PAP distance sets how much of the core's
+  differential becomes track flare (most at about 3 3/8 in); drill angle
+  shifts grip from the oil (low angles, earlier read) to the back end (high
+  angles, later and sharper). The benchmark layout (50° x 4 1/2 in)
+  reproduces the ball's rated behaviour exactly.
+- **Surface**: lower grit grips more in the oil, polish saves energy.
+- **Mass bias** adds a little back-end response for asymmetric cores.
+- **Topography** (`topography.ts`): tilt and crown add gravity along the
+  slope across the lane, at most a few boards over a shot (USBC allows
+  0.040 in of tilt). Each lane number has its own fixed character.
+- **Named patterns** are generated from published length, volume and ratio.
+
+Tests check the direction of every effect (`equipment.test.ts`) and that
+every pattern has a playable pocket line.
+
 ## Known limitations
 
-- Track flare is approximated by a friction multiplier from the differential,
-  not by simulating the ball's asymmetric inertia. Layout (pin and CG
-  placement) comes with the pro shop in Phase 3.
-- Lane topography (tilt and crown) is not modelled yet (Phase 3).
+- Track flare and layout are modelled as friction multipliers, not by
+  simulating the ball's asymmetric inertia and axis migration.
 - A straight-on pocket hit (0° entry) carries a little more often than in real
   bowling. Pin carry will be tuned further against the USBC pin carry study.
 - The oil patterns are simplified shapes, not reproductions of named patterns.

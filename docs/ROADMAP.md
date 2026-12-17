@@ -18,6 +18,14 @@ Decisions so far:
 - Online: both live and asynchronous play.
 - Leagues: with handicaps.
 - Chat: not yet.
+- Player list: managed in-game by admins, synced to a Cloudflare Zero Trust email list.
+
+## Ideas parked for later
+
+- Career opponents bowl visibly on the neighbouring lanes (today their
+  games are simulated statistically from their averages).
+- Lane choice per career event (today each event game gets its own lane).
+- Ball "breakdown" over a season and oil absorption.
 
 ## Known issues and tuning work
 

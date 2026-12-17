@@ -145,6 +145,40 @@ git pull
 bash deploy/update.sh
 ```
 
+## Cloudflare sync: adding players to Cloudflare automatically
+
+With this on, adding someone on the in-game **Admin: player list** screen
+also adds them to a Cloudflare Zero Trust **email list**, and removing them
+takes them off it. Your Access policy includes that list, so nobody has to
+touch the Cloudflare dashboard to let a new bowler in.
+
+1. **Create the list.** Zero Trust → My Team → Lists → **Create manual list**.
+   Name it `PinAction26 players`, type **Emails**. Add your own email so you
+   can still sign in, then save. Copy the list's ID from the address bar
+   (the long id after `/lists/`).
+2. **Point the Access policy at it.** Access → Applications → PinAction26 →
+   Policies → edit the Allow policy: Include → **Emails** → **in list** →
+   `PinAction26 players`. Remove the "Everyone" rule if you had one.
+3. **Create an API token.** My Profile → API Tokens → Create Token →
+   **Create Custom Token**. Permission: **Account → Zero Trust → Edit**,
+   limited to your account. Copy the token.
+4. **Find your account ID:** on the Cloudflare dashboard home page (right
+   side, "Account ID"), or in the URL after `dash.cloudflare.com/`.
+5. **On the Proxmox host:**
+
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/PBreitbach1994/PinAction26/main/deploy/proxmox/cloudflare-sync-ct.sh
+   bash cloudflare-sync-ct.sh 100
+   ```
+
+   It asks for the account ID, list ID and token (the token isn't shown as
+   you type).
+
+The Admin screen then shows the sync status, a **Sync now** button, and
+**Import** for emails that were already in the list. The game never removes
+an email it didn't add, retries if Cloudflare is unreachable, and checks
+every 10 minutes for anyone it's missing.
+
 ## Backups and restore
 
 Nightly dumps are in `/opt/pinaction26/backups` inside the CT (and in your

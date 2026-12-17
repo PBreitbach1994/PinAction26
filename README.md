@@ -9,7 +9,10 @@ timing-meter controls, classic ten-pin scoring, optional bumpers, five oil
 patterns with lane wear, sound effects and celebrations. Sign in with your
 email (Cloudflare Access) and every ball is saved: resume unfinished games
 on any device, see your history and career stats. Admins manage who may
-play. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+play. Career mode (league night to the pro tour, with a pro shop of 45
+real balls), challenges with leaderboards, named PBA and Kegel oil
+patterns, drilling layouts and lanes with their own tilt. See
+[docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 
 ## Play locally
 
