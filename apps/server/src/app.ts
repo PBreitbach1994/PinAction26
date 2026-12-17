@@ -4,7 +4,19 @@ import type { Authenticator } from './auth';
 import type { Pool } from './db';
 import { abandonGame, addRoll, createGame, getGame, HttpError, listGames, updateUser, upsertUser, userStats, type User } from './repo';
 import { accessFor, addMembers, listMembers, removeMember, setAdmin, type AccessPolicy } from './members';
+import * as career from './career';
+import * as challenges from './challenges';
+import { CloudflareSync } from './cloudflare';
 import {
+  attemptSchema,
+  buyBallSchema,
+  challengeParams,
+  enterEventSchema,
+  ownedBallParams,
+  redrillSchema,
+  resurfaceSchema,
+  spendSchema,
+  startCareerSchema,
   addMembersSchema,
   addRollSchema,
   createGameSchema,
@@ -22,6 +34,8 @@ export interface AppOptions {
   signInConfigured: boolean;
   /** Who may play and who are admins. */
   policy: AccessPolicy;
+  /** Keeps the Cloudflare Access email list in sync (optional). */
+  cloudflare?: CloudflareSync;
   logger?: boolean;
 }
 
@@ -83,13 +97,35 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // --- Admin: the player list ---
   app.get('/api/admin/members', async (req) => {
     await requireAdmin(req);
-    return { members: await listMembers(opts.pool, opts.policy), playerList: opts.policy.playerList };
+    return {
+      members: await listMembers(opts.pool, opts.policy),
+      playerList: opts.policy.playerList,
+      cloudflare: opts.cloudflare ? await opts.cloudflare.status() : { enabled: false },
+    };
+  });
+
+  app.post('/api/admin/cloudflare/sync', async (req) => {
+    await requireAdmin(req);
+    if (!opts.cloudflare?.enabled) throw new HttpError(409, 'Cloudflare sync is not set up on this server');
+    await opts.cloudflare.sync();
+    return { cloudflare: await opts.cloudflare.status() };
+  });
+
+  app.post('/api/admin/cloudflare/import', async (req) => {
+    const admin = await requireAdmin(req);
+    if (!opts.cloudflare?.enabled) throw new HttpError(409, 'Cloudflare sync is not set up on this server');
+    const added = await opts.cloudflare.importFromCloudflare(admin.id);
+    return { added, cloudflare: await opts.cloudflare.status() };
   });
 
   app.post('/api/admin/members', async (req, reply) => {
     const admin = await requireAdmin(req);
     const body = addMembersSchema.parse(req.body);
     const added = await addMembers(opts.pool, body.emails, { admin: body.admin, note: body.note, addedBy: admin.id });
+    if (opts.cloudflare?.enabled) {
+      await CloudflareSync.enqueue(opts.pool, body.emails, 'add');
+      await opts.cloudflare.sync();
+    }
     return reply.status(201).send({ added });
   });
 
@@ -105,6 +141,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await requireAdmin(req);
     const { email } = memberParamsSchema.parse(req.params);
     await removeMember(opts.pool, opts.policy, email);
+    if (opts.cloudflare?.enabled) {
+      await CloudflareSync.enqueue(opts.pool, [email], 'remove');
+      await opts.cloudflare.sync();
+    }
     return reply.status(204).send();
   });
 
@@ -142,6 +182,91 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const { id } = gameIdSchema.parse(req.params);
     await abandonGame(opts.pool, user.id, id);
     return reply.status(204).send();
+  });
+
+  // --- Career ---
+  app.get('/api/career', async (req) => {
+    const user = await requireUser(req);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
+  app.post('/api/career', async (req, reply) => {
+    const user = await requireUser(req);
+    const body = startCareerSchema.parse(req.body);
+    await career.startCareer(opts.pool, user.id, body.styleId, body.hand);
+    return reply.status(201).send(await career.getCareer(opts.pool, user.id, user.displayName));
+  });
+
+  app.post('/api/career/points', async (req) => {
+    const user = await requireUser(req);
+    await career.spend(opts.pool, user.id, spendSchema.parse(req.body));
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
+  app.post('/api/career/balls', async (req) => {
+    const user = await requireUser(req);
+    const body = buyBallSchema.parse(req.body);
+    await career.buyBall(opts.pool, user.id, body.ballId, body.layout, body.grit);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
+  app.post('/api/career/balls/:id/resurface', async (req) => {
+    const user = await requireUser(req);
+    const { id } = ownedBallParams.parse(req.params);
+    await career.resurface(opts.pool, user.id, id, resurfaceSchema.parse(req.body).grit);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
+  app.post('/api/career/balls/:id/redrill', async (req) => {
+    const user = await requireUser(req);
+    const { id } = ownedBallParams.parse(req.params);
+    await career.redrill(opts.pool, user.id, id, redrillSchema.parse(req.body).layout);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
+  app.delete('/api/career/balls/:id', async (req) => {
+    const user = await requireUser(req);
+    const { id } = ownedBallParams.parse(req.params);
+    await career.sellBall(opts.pool, user.id, id);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
+  app.post('/api/career/entry', async (req, reply) => {
+    const user = await requireUser(req);
+    await career.enterEvent(opts.pool, user.id, enterEventSchema.parse(req.body).eventId);
+    return reply.status(201).send(await career.getCareer(opts.pool, user.id, user.displayName));
+  });
+
+  app.post('/api/career/entry/withdraw', async (req) => {
+    const user = await requireUser(req);
+    await career.withdraw(opts.pool, user.id);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
+  app.post('/api/career/entry/game', async (req, reply) => {
+    const user = await requireUser(req);
+    const id = await career.startEventGame(opts.pool, user.id, user.displayName);
+    return reply.status(201).send({ id });
+  });
+
+  // --- Challenges ---
+  app.get('/api/challenges', async (req) => {
+    const user = await requireUser(req);
+    return { bests: await challenges.myBests(opts.pool, user.id) };
+  });
+
+  app.post('/api/challenges/:id/attempts', async (req, reply) => {
+    const user = await requireUser(req);
+    const { id } = challengeParams.parse(req.params);
+    const { standing } = attemptSchema.parse(req.body);
+    return reply.status(201).send(await challenges.recordAttempt(opts.pool, user.id, id, standing));
+  });
+
+  app.get('/api/challenges/:id/leaderboard', async (req) => {
+    await requireUser(req);
+    const { id } = challengeParams.parse(req.params);
+    const def = challenges.findChallenge(id);
+    return { leaderboard: await challenges.leaderboard(opts.pool, def.id) };
   });
 
   return app;

@@ -1,0 +1,304 @@
+import { randomInt } from 'node:crypto';
+import {
+  addXp,
+  applyEventOutcome,
+  canEnter,
+  careerBowler,
+  DEFAULT_LAYOUT,
+  eventOutcome,
+  EVENTS,
+  getBall,
+  getEvent,
+  newCareer,
+  spendPoints,
+  standings,
+  xpForGame,
+  type Attributes,
+  type CareerState,
+  type GameStats,
+  type Layout,
+} from '@pinaction/core';
+import { transaction, type Db, type Pool } from './db';
+import { HttpError } from './errors';
+
+/** The career pro shop: house balls are cheap, catalogue balls use their listed price. */
+export function priceOf(ballId: string): number {
+  const b = getBall(ballId);
+  if (b.id !== ballId) throw new HttpError(400, 'Unknown ball');
+  return b.price ?? (b.coverstock === 'plastic' ? 40 : b.coverstock === 'urethane' ? 90 : 140);
+}
+export const RESURFACE_COST = 15;
+export const REDRILL_COST = 40;
+export const MAX_ARSENAL = 8;
+const STARTER_BALLS = ['house-plastic', 'hybrid-benchmark'];
+
+export interface OwnedBall {
+  id: string;
+  ballId: string;
+  layout: Layout;
+  grit: number;
+}
+
+async function loadState(db: Db, userId: string, lock = false): Promise<CareerState | null> {
+  const { rows } = await db.query<{ state: CareerState }>(`select state from careers where user_id = $1 ${lock ? 'for update' : ''}`, [
+    userId,
+  ]);
+  return rows[0]?.state ?? null;
+}
+
+async function requireState(db: Db, userId: string, lock = false): Promise<CareerState> {
+  const s = await loadState(db, userId, lock);
+  if (!s) throw new HttpError(404, 'Start a career first');
+  return s;
+}
+
+async function saveState(db: Db, userId: string, state: CareerState) {
+  await db.query(`update careers set state = $2, updated_at = now() where user_id = $1`, [userId, JSON.stringify(state)]);
+}
+
+export async function arsenal(db: Db, userId: string): Promise<OwnedBall[]> {
+  const { rows } = await db.query<{ id: string; ball_id: string; layout: Layout; grit: number }>(
+    `select id, ball_id, layout, grit from owned_balls where user_id = $1 order by created_at`,
+    [userId],
+  );
+  return rows.map((r) => ({ id: r.id, ballId: r.ball_id, layout: r.layout, grit: r.grit }));
+}
+
+interface EntryRow {
+  id: string;
+  event_id: string;
+  seed: string;
+  status: string;
+  place: number | null;
+  prize: number | null;
+  xp: number | null;
+}
+
+/** The active entry with standings so far, and its games. */
+async function activeEntry(db: Db, userId: string, playerName: string) {
+  const { rows } = await db.query<EntryRow>(
+    `select id, event_id, seed, status, place, prize, xp from career_entries where user_id = $1 and status = 'active'`,
+    [userId],
+  );
+  const e = rows[0];
+  if (!e) return null;
+  const ev = getEvent(e.event_id)!;
+  const games = (
+    await db.query<{ id: string; status: string; score: number | null }>(
+      `select g.id, g.status, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+        where g.career_entry_id = $1 and g.status <> 'abandoned' order by g.created_at`,
+      [e.id],
+    )
+  ).rows;
+  const scores = games.filter((g) => g.status === 'complete').map((g) => g.score!);
+  return {
+    id: e.id,
+    eventId: e.event_id,
+    gamesBowled: scores.length,
+    gameInProgress: games.find((g) => g.status === 'in_progress')?.id ?? null,
+    standings: standings(ev, Number(e.seed), playerName, scores),
+  };
+}
+
+export async function getCareer(db: Db, userId: string, playerName: string) {
+  const state = await loadState(db, userId);
+  if (!state) return { career: null };
+  const recent = (
+    await db.query<EntryRow & { created_at: Date }>(
+      `select id, event_id, seed, status, place, prize, xp, created_at from career_entries
+        where user_id = $1 and status = 'finished' order by finished_at desc limit 10`,
+      [userId],
+    )
+  ).rows.map((r) => ({ eventId: r.event_id, place: r.place, prize: r.prize, xp: r.xp }));
+  return {
+    career: {
+      state,
+      bowler: careerBowler(state),
+      arsenal: await arsenal(db, userId),
+      entry: await activeEntry(db, userId, playerName),
+      events: EVENTS.map((ev) => ({ id: ev.id, blockedBy: canEnter(state, ev) })),
+      recent,
+    },
+  };
+}
+
+export async function startCareer(pool: Pool, userId: string, styleId: string, hand: 'right' | 'left') {
+  return transaction(pool, async (c) => {
+    if (await loadState(c, userId)) throw new HttpError(409, 'You already have a career');
+    await c.query(`insert into careers (user_id, state) values ($1, $2)`, [userId, JSON.stringify(newCareer(styleId, hand))]);
+    for (const ballId of STARTER_BALLS) {
+      await c.query(`insert into owned_balls (user_id, ball_id, layout, grit) values ($1, $2, $3, $4)`, [
+        userId,
+        ballId,
+        JSON.stringify(DEFAULT_LAYOUT),
+        getBall(ballId).grit,
+      ]);
+    }
+  });
+}
+
+export async function spend(pool: Pool, userId: string, points: Partial<Attributes>) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    try {
+      await saveState(c, userId, spendPoints(s, points));
+    } catch (err) {
+      throw new HttpError(422, (err as Error).message);
+    }
+  });
+}
+
+/** Charges money, or refuses if there isn't enough. */
+async function charge(c: Db, userId: string, amount: number): Promise<CareerState> {
+  const s = await requireState(c, userId, true);
+  if (s.money < amount) throw new HttpError(422, `That costs $${amount}; you have $${s.money}`);
+  const next = { ...s, money: s.money - amount };
+  await saveState(c, userId, next);
+  return next;
+}
+
+export async function buyBall(pool: Pool, userId: string, ballId: string, layout: Layout, grit?: number) {
+  return transaction(pool, async (c) => {
+    const owned = await arsenal(c, userId);
+    if (owned.length >= MAX_ARSENAL) throw new HttpError(422, `Your bag holds ${MAX_ARSENAL} balls; sell one first`);
+    await charge(c, userId, priceOf(ballId));
+    await c.query(`insert into owned_balls (user_id, ball_id, layout, grit) values ($1, $2, $3, $4)`, [
+      userId,
+      ballId,
+      JSON.stringify(layout),
+      grit ?? getBall(ballId).grit,
+    ]);
+  });
+}
+
+async function ownedBall(c: Db, userId: string, id: string) {
+  const { rows } = await c.query<{ ball_id: string }>(`select ball_id from owned_balls where id = $1 and user_id = $2 for update`, [
+    id,
+    userId,
+  ]);
+  if (!rows[0]) throw new HttpError(404, 'Ball not found');
+  return rows[0];
+}
+
+export async function resurface(pool: Pool, userId: string, id: string, grit: number) {
+  return transaction(pool, async (c) => {
+    await ownedBall(c, userId, id);
+    await charge(c, userId, RESURFACE_COST);
+    await c.query(`update owned_balls set grit = $2 where id = $1`, [id, grit]);
+  });
+}
+
+export async function redrill(pool: Pool, userId: string, id: string, layout: Layout) {
+  return transaction(pool, async (c) => {
+    await ownedBall(c, userId, id);
+    await charge(c, userId, REDRILL_COST);
+    await c.query(`update owned_balls set layout = $2 where id = $1`, [id, JSON.stringify(layout)]);
+  });
+}
+
+/** Sells a ball back to the shop for a third of its price. */
+export async function sellBall(pool: Pool, userId: string, id: string) {
+  return transaction(pool, async (c) => {
+    const ball = await ownedBall(c, userId, id);
+    const s = await requireState(c, userId, true);
+    if ((await arsenal(c, userId)).length <= 1) throw new HttpError(422, 'Keep at least one ball');
+    await c.query(`delete from owned_balls where id = $1`, [id]);
+    await saveState(c, userId, { ...s, money: s.money + Math.floor(priceOf(ball.ball_id) / 3) });
+  });
+}
+
+export async function enterEvent(pool: Pool, userId: string, eventId: string) {
+  const ev = getEvent(eventId);
+  if (!ev) throw new HttpError(400, 'Unknown event');
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    const blocked = canEnter(s, ev);
+    if (blocked) throw new HttpError(422, blocked);
+    const active = await c.query(`select 1 from career_entries where user_id = $1 and status = 'active'`, [userId]);
+    if (active.rowCount) throw new HttpError(409, 'Finish or withdraw from your current event first');
+    await saveState(c, userId, { ...s, money: s.money - ev.entryFee });
+    const { rows } = await c.query<{ id: string }>(
+      `insert into career_entries (user_id, event_id, seed) values ($1, $2, $3) returning id`,
+      [userId, ev.id, randomInt(1, 2 ** 31 - 1)],
+    );
+    return rows[0].id;
+  });
+}
+
+export async function withdraw(pool: Pool, userId: string) {
+  return transaction(pool, async (c) => {
+    const { rows } = await c.query<{ id: string }>(
+      `update career_entries set status = 'withdrawn', finished_at = now() where user_id = $1 and status = 'active' returning id`,
+      [userId],
+    );
+    if (!rows[0]) throw new HttpError(404, 'No event in progress');
+    await c.query(`update games set status = 'abandoned', updated_at = now() where career_entry_id = $1 and status = 'in_progress'`, [
+      rows[0].id,
+    ]);
+  });
+}
+
+/** Starts the next game of the active event. Returns the new game's id. */
+export async function startEventGame(pool: Pool, userId: string, playerName: string) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    const { rows } = await c.query<{ id: string; event_id: string }>(
+      `select id, event_id from career_entries where user_id = $1 and status = 'active' for update`,
+      [userId],
+    );
+    const entry = rows[0];
+    if (!entry) throw new HttpError(404, 'Enter an event first');
+    const ev = getEvent(entry.event_id)!;
+    const games = (
+      await c.query<{ status: string }>(`select status from games where career_entry_id = $1 and status <> 'abandoned'`, [entry.id])
+    ).rows;
+    if (games.some((g) => g.status === 'in_progress')) throw new HttpError(409, 'Finish the game in progress first');
+    if (games.length >= ev.games) throw new HttpError(409, 'All games of this event are bowled');
+    const owned = await arsenal(c, userId);
+    const { rows: g } = await c.query<{ id: string }>(
+      `insert into games (owner_id, pattern_id, career_entry_id) values ($1, $2, $3) returning id`,
+      [userId, ev.patternId, entry.id],
+    );
+    await c.query(
+      `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers) values ($1, 0, $2, $3, $4, $5, $6, false)`,
+      [g[0].id, userId, playerName.slice(0, 16), s.styleId, s.hand, owned[0]?.ballId ?? 'house-plastic'],
+    );
+    return g[0].id;
+  });
+}
+
+/**
+ * Called (inside the ball-saving transaction) when a game completes. Career
+ * games earn XP; the last game of an event settles the event.
+ */
+export async function onGameComplete(c: Db, gameId: string, ownerId: string, stats: GameStats) {
+  const { rows } = await c.query<{ career_entry_id: string | null }>(`select career_entry_id from games where id = $1`, [gameId]);
+  const entryId = rows[0]?.career_entry_id;
+  if (!entryId) return;
+  let s = await requireState(c, ownerId, true);
+  s = addXp(s, xpForGame(stats)).state;
+  const { rows: er } = await c.query<{ event_id: string; seed: string; status: string }>(
+    `select event_id, seed, status from career_entries where id = $1 for update`,
+    [entryId],
+  );
+  const entry = er[0];
+  const ev = getEvent(entry.event_id)!;
+  const scores = (
+    await c.query<{ score: number }>(
+      `select p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+        where g.career_entry_id = $1 and g.status = 'complete' order by g.created_at`,
+      [entryId],
+    )
+  ).rows.map((r) => r.score);
+  if (entry.status === 'active' && scores.length === ev.games) {
+    const outcome = eventOutcome(ev, Number(entry.seed), scores);
+    s = addXp(applyEventOutcome(s, ev, outcome), outcome.xp).state;
+    await c.query(`update career_entries set status = 'finished', finished_at = now(), place = $2, prize = $3, xp = $4 where id = $1`, [
+      entryId,
+      outcome.place,
+      outcome.prize,
+      outcome.xp,
+    ]);
+  }
+  await saveState(c, ownerId, s);
+}

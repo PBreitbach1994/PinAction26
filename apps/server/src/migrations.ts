@@ -80,4 +80,68 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    name: '003_career_and_challenges',
+    sql: `
+      create table careers (
+        user_id uuid primary key references users(id) on delete cascade,
+        state jsonb not null,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+
+      -- Balls a career bowler owns, as drilled and surfaced.
+      create table owned_balls (
+        id uuid primary key default gen_random_uuid(),
+        user_id uuid not null references users(id) on delete cascade,
+        ball_id text not null,
+        layout jsonb not null,
+        grit integer not null check (grit between 100 and 10000),
+        created_at timestamptz not null default now()
+      );
+      create index owned_balls_user on owned_balls (user_id);
+
+      -- One row per event entered. The seed fixes the opponents' scores.
+      create table career_entries (
+        id uuid primary key default gen_random_uuid(),
+        user_id uuid not null references users(id) on delete cascade,
+        event_id text not null,
+        seed bigint not null,
+        status text not null default 'active' check (status in ('active', 'finished', 'withdrawn')),
+        place smallint,
+        prize integer,
+        xp integer,
+        created_at timestamptz not null default now(),
+        finished_at timestamptz
+      );
+      create unique index career_entries_one_active on career_entries (user_id) where status = 'active';
+
+      alter table games add column career_entry_id uuid references career_entries(id) on delete set null;
+      create index games_career_entry on games (career_entry_id) where career_entry_id is not null;
+
+      create table challenge_attempts (
+        id uuid primary key default gen_random_uuid(),
+        user_id uuid not null references users(id) on delete cascade,
+        challenge_id text not null,
+        score smallint not null,
+        balls jsonb not null,
+        created_at timestamptz not null default now()
+      );
+      create index challenge_attempts_board on challenge_attempts (challenge_id, score desc, created_at);
+    `,
+  },
+  {
+    name: '004_cloudflare_outbox',
+    sql: `
+      -- Changes waiting to be sent to the Cloudflare Access email list. One row
+      -- per email: the latest change wins. Rows are deleted once applied.
+      create table cloudflare_outbox (
+        email text primary key,
+        action text not null check (action in ('add', 'remove')),
+        attempts integer not null default 0,
+        last_error text,
+        updated_at timestamptz not null default now()
+      );
+    `,
+  },
 ];

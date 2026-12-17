@@ -52,6 +52,8 @@ export const createGameSchema = z
   .strict()
   .refine((g) => g.players.filter((p) => p.isMe).length <= 1, 'only one bowler can be you');
 
+const finite = z.number().finite();
+
 const point = z.object({ x: z.number().finite(), z: z.number().finite() }).strict();
 
 export const shotRecordSchema = z
@@ -63,7 +65,13 @@ export const shotRecordSchema = z
   })
   .strict();
 
-const finite = z.number().finite();
+export const layoutSchema = z
+  .object({
+    pinToPapIn: finite.min(0.5).max(7),
+    drillAngleDeg: finite.min(0).max(90),
+  })
+  .strict();
+export const gritSchema = z.number().int().min(300).max(6000);
 
 /** The full delivery, kept for replays and later verification. */
 export const throwSchema = z
@@ -77,6 +85,7 @@ export const throwSchema = z
     axisRotationDeg: finite.min(0).max(90),
     axisTiltDeg: finite.min(0).max(90),
     launchErrorDeg: finite.min(-10).max(10),
+    equipment: z.object({ layout: layoutSchema.optional(), grit: gritSchema.optional() }).strict().optional(),
   })
   .strict();
 
@@ -117,3 +126,29 @@ export const addMembersSchema = z
 
 export const memberParamsSchema = z.object({ email });
 export const setAdminSchema = z.object({ admin: z.boolean() }).strict();
+
+export const startCareerSchema = z.object({ styleId, hand }).strict();
+export const spendSchema = z
+  .object({
+    accuracy: z.number().int().min(0).max(99).optional(),
+    power: z.number().int().min(0).max(99).optional(),
+    revs: z.number().int().min(0).max(99).optional(),
+    control: z.number().int().min(0).max(99).optional(),
+  })
+  .strict();
+export const buyBallSchema = z.object({ ballId, layout: layoutSchema, grit: gritSchema.optional() }).strict();
+export const resurfaceSchema = z.object({ grit: gritSchema }).strict();
+export const redrillSchema = z.object({ layout: layoutSchema }).strict();
+export const enterEventSchema = z.object({ eventId: z.string().min(1).max(64) }).strict();
+export const ownedBallParams = z.object({ id: z.uuid() });
+
+export const challengeParams = z.object({ id: z.string().min(1).max(64) });
+export const attemptSchema = z
+  .object({
+    /** Pins standing after each ball, in order. */
+    standing: z
+      .array(z.array(z.number().int().min(1).max(10)).max(10))
+      .min(1)
+      .max(30),
+  })
+  .strict();

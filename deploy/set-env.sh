@@ -9,7 +9,7 @@ umask 077
 touch .env
 chmod 600 .env
 
-allowed='^(PORT|CF_ACCESS_TEAM_DOMAIN|CF_ACCESS_AUD|ADMIN_EMAILS|PLAYER_LIST|TUNNEL_TOKEN)$'
+allowed='^(PORT|CF_ACCESS_TEAM_DOMAIN|CF_ACCESS_AUD|ADMIN_EMAILS|PLAYER_LIST|TUNNEL_TOKEN|CF_API_TOKEN|CF_ACCOUNT_ID|CF_ACCESS_LIST_ID)$'
 set_one() {
   local key="${1%%=*}" value="${1#*=}"
   [[ "$1" == *=* ]] || { echo "Expected KEY=VALUE, got: $1" >&2; exit 1; }
@@ -17,7 +17,8 @@ set_one() {
   grep -v "^${key}=" .env > .env.new || true
   printf '%s=%s\n' "$key" "$value" >> .env.new
   mv .env.new .env
-  if [[ "$key" == TUNNEL_TOKEN ]]; then echo "Set ${key}"; else echo "Set ${key}=${value}"; fi
+  # Never echo secrets.
+  if [[ "$key" == *TOKEN ]]; then echo "Set ${key}"; else echo "Set ${key}=${value}"; fi
 }
 
 if [[ $# -gt 0 ]]; then

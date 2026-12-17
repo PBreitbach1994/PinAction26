@@ -1,16 +1,11 @@
 import { frameTotals, gameStats, isGameComplete, Match, type PlayerSetup, type ShotRecord } from '@pinaction/core';
 import type { z } from 'zod';
 import { transaction, type Db, type Pool } from './db';
+import { onGameComplete } from './career';
 import type { addRollSchema, createGameSchema, listGamesSchema, preferencesSchema } from './schemas';
 
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { HttpError } from './errors';
+import { HttpError } from './errors';
 
 export interface User {
   id: string;
@@ -201,6 +196,8 @@ export async function addRoll(pool: Pool, ownerId: string, gameId: string, input
           [gameId, slot, s.score, s.strikes, s.spares, s.opens, s.splits, s.splitsConverted, s.gutters, s.firstBalls],
         );
       }
+      // Career games earn XP and may settle an event.
+      await onGameComplete(c, gameId, ownerId, gameStats(match.players[0].game));
     } else {
       await c.query(`update games set updated_at = now() where id = $1`, [gameId]);
     }

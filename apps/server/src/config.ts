@@ -17,9 +17,21 @@ const schema = z.object({
   ADMIN_EMAILS: z.string().default(''),
   /** on: only emails on the player list (or ADMIN_EMAILS) may play. off: anyone who signs in. */
   PLAYER_LIST: z.enum(['on', 'off']).default('on'),
+  /**
+   * Optional: keep a Cloudflare Zero Trust email list in sync with the
+   * player list. The token needs "Zero Trust: Edit" on the account.
+   */
+  CF_API_TOKEN: z.string().default(''),
+  CF_ACCOUNT_ID: z.string().default(''),
+  CF_ACCESS_LIST_ID: z.string().default(''),
 });
 
-export type Config = z.infer<typeof schema> & { audiences: string[]; adminEmails: string[]; signInConfigured: boolean };
+export type Config = z.infer<typeof schema> & {
+  audiences: string[];
+  adminEmails: string[];
+  signInConfigured: boolean;
+  cloudflareSync: boolean;
+};
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = schema.parse(env);
@@ -40,5 +52,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     audiences,
     adminEmails,
     signInConfigured: parsed.AUTH_MODE === 'dev' || (teamDomain !== '' && audiences.length > 0),
+    cloudflareSync: parsed.CF_API_TOKEN !== '' && parsed.CF_ACCOUNT_ID !== '' && parsed.CF_ACCESS_LIST_ID !== '',
   };
 }

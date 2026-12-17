@@ -3,6 +3,7 @@ import { buildApp } from './app';
 import { cloudflareAuthenticator, devAuthenticator } from './auth';
 import { loadConfig } from './config';
 import { createPool, migrate } from './db';
+import { CloudflareSync, cloudflareListClient } from './cloudflare';
 
 async function main() {
   const config = loadConfig();
@@ -34,7 +35,21 @@ async function main() {
 
   if (config.PLAYER_LIST === 'on' && config.adminEmails.length === 0)
     console.warn('No ADMIN_EMAILS set: nobody can manage the player list until one is added.');
+  const cloudflare = new CloudflareSync(
+    pool,
+    config.cloudflareSync
+      ? cloudflareListClient({ token: config.CF_API_TOKEN, accountId: config.CF_ACCOUNT_ID, listId: config.CF_ACCESS_LIST_ID })
+      : null,
+    config.adminEmails,
+  );
+  if (cloudflare.enabled) {
+    // Catch up on anything missed while the server was down, then every 10 minutes.
+    void cloudflare.sync();
+    setInterval(() => void cloudflare.sync(), 10 * 60_000).unref();
+  }
+
   const app = buildApp({
+    cloudflare,
     pool,
     authenticate,
     signInConfigured: config.signInConfigured,

@@ -1,5 +1,5 @@
 import type { Db } from './db';
-import { HttpError } from './repo';
+import { HttpError } from './errors';
 
 /** Who may play and who may manage the player list. */
 export interface AccessPolicy {
