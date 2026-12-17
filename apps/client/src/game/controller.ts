@@ -267,6 +267,7 @@ export class GameController {
               ballId: p.ballId,
               bumpers: p.bumpers,
               isMe: !!p.isMe,
+              release: p.release ?? null,
             })),
           },
         });
@@ -448,7 +449,8 @@ export class GameController {
       targetBoard: a.targetBoard,
       speedMph: powerToSpeed(power, b.speedRange),
       revRpm: b.revRate * (release?.revFactor ?? 1),
-      axisRotationDeg: a.axisRotationDeg,
+      // Rotation and tilt are the bowler's release, not chosen per shot.
+      axisRotationDeg: b.axisRotationDeg,
       axisTiltDeg: b.axisTilt,
       launchErrorDeg: release?.launchErrorDeg ?? 0,
       ...(ball.layout || ball.grit ? { equipment: { layout: ball.layout, grit: ball.grit } } : {}),

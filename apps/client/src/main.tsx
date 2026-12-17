@@ -98,8 +98,6 @@ function onKey(e: KeyboardEvent, ctl: GameController) {
   else if (key === 'd') ctl.adjustAim({ laydownBoard: a.laydownBoard - left * fine });
   else if (key === 'arrowleft') ctl.adjustAim({ targetBoard: a.targetBoard + left * 0.5 });
   else if (key === 'arrowright') ctl.adjustAim({ targetBoard: a.targetBoard - left * 0.5 });
-  else if (key === 'w' || key === 'arrowup') ctl.adjustAim({ axisRotationDeg: a.axisRotationDeg + 5 });
-  else if (key === 's' || key === 'arrowdown') ctl.adjustAim({ axisRotationDeg: a.axisRotationDeg - 5 });
   else if (key === 'c') ctl.suggestLine();
   else if (key === 'o') updateSettings({ showOil: !settings.value.showOil });
   else if (key === 'm') updateSettings({ sound: !settings.value.sound });

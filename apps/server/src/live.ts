@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { transaction, type Pool } from './db';
 import { addRollTrusted } from './repo';
 import type { Replayer } from './replayer';
-import { analysisSchema, ballId, hand, patternId, shotRecordSchema, styleId, throwSchema } from './schemas';
+import { analysisSchema, ballId, hand, patternId, releaseSchema, shotRecordSchema, styleId, throwSchema } from './schemas';
 
 /**
  * Live rooms: up to four bowlers, each on their own device, taking turns in
@@ -59,7 +59,7 @@ interface Room {
   forfeitTimer: ReturnType<typeof setTimeout> | null;
 }
 
-const setupSchema = z.object({ styleId, hand, ballId }).strict();
+const setupSchema = z.object({ styleId, hand, ballId, release: releaseSchema.nullish() }).strict();
 export const clientMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('create'), patternId, lane: z.number().int().min(0).max(24), setup: setupSchema }).strict(),
   z.object({ t: z.literal('join'), code: z.string().trim().toUpperCase().length(5), setup: setupSchema }).strict(),
@@ -334,8 +334,8 @@ async function createLiveGame(pool: Pool, room: Room, players: PlayerSetup[]): P
     );
     for (const [slot, p] of players.entries()) {
       await c.query(
-        `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers) values ($1, $2, $3, $4, $5, $6, $7, false)`,
-        [rows[0].id, slot, room.seats[slot].userId, p.name, p.styleId, p.hand, p.ballId],
+        `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers, release) values ($1, $2, $3, $4, $5, $6, $7, false, $8)`,
+        [rows[0].id, slot, room.seats[slot].userId, p.name, p.styleId, p.hand, p.ballId, p.release ? JSON.stringify(p.release) : null],
       );
     }
     return rows[0].id;

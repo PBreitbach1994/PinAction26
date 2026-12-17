@@ -1,4 +1,13 @@
-import { frameTotals, gameStats, implausibleThrow, isGameComplete, Match, type PlayerSetup, type ShotRecord } from '@pinaction/core';
+import {
+  frameTotals,
+  gameStats,
+  implausibleThrow,
+  isGameComplete,
+  Match,
+  type PlayerSetup,
+  type Release,
+  type ShotRecord,
+} from '@pinaction/core';
 import type { Replayer } from './replayer';
 import type { z } from 'zod';
 import { transaction, type Db, type Pool } from './db';
@@ -83,9 +92,9 @@ export async function createGame(pool: Pool, ownerId: string, input: CreateGame)
     const id = rows[0].id;
     for (const [slot, p] of input.players.entries()) {
       await c.query(
-        `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers)
-         values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [id, slot, p.isMe ? ownerId : null, p.name, p.styleId, p.hand, p.ballId, p.bumpers],
+        `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers, release)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [id, slot, p.isMe ? ownerId : null, p.name, p.styleId, p.hand, p.ballId, p.bumpers, p.release ? JSON.stringify(p.release) : null],
       );
     }
     return id;
@@ -110,10 +119,18 @@ interface PlayerRow {
   hand: 'right' | 'left';
   ball_id: string;
   bumpers: boolean;
+  release: Release | null;
   score: number | null;
 }
 
-const toSetup = (p: PlayerRow): PlayerSetup => ({ name: p.name, styleId: p.style_id, hand: p.hand, ballId: p.ball_id, bumpers: p.bumpers });
+const toSetup = (p: PlayerRow): PlayerSetup => ({
+  name: p.name,
+  styleId: p.style_id,
+  hand: p.hand,
+  ballId: p.ball_id,
+  bumpers: p.bumpers,
+  ...(p.release ? { release: p.release } : {}),
+});
 
 /**
  * Who is asking: the owner (may add balls), a participant (anyone bowling in
@@ -138,7 +155,7 @@ async function loadGame(db: Db, access: Access, gameId: string, lock = false) {
   if (!rows[0]) throw new HttpError(404, 'Game not found');
   const players = (
     await db.query<PlayerRow>(
-      `select slot, user_id, name, style_id, hand, ball_id, bumpers, score from game_players where game_id = $1 order by slot`,
+      `select slot, user_id, name, style_id, hand, ball_id, bumpers, release, score from game_players where game_id = $1 order by slot`,
       [gameId],
     )
   ).rows;

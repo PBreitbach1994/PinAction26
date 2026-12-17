@@ -1,5 +1,5 @@
 import { getBall } from './balls';
-import { getStyle, type Hand } from './bowler';
+import { getStyle, type Hand, type Release } from './bowler';
 import { applyBreakdown, cloneOilGrid, createOilGrid, FEET, getOilPattern, type OilGrid } from './oil';
 import { FT } from './units';
 import { addRoll, currentFrameIndex, isGameComplete, newGame, pinsForNextBall, strikeStreak, type PlayerGame, type Roll } from './scoring';
@@ -11,6 +11,8 @@ export interface PlayerSetup {
   hand: Hand;
   ballId: string;
   bumpers: boolean;
+  /** The bowler's own measured release (speed, revs, tilt, rotation), if entered. */
+  release?: Release | null;
 }
 
 export interface PlayerState {

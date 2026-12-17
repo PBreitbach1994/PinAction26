@@ -1,3 +1,4 @@
+import type { Release } from '@pinaction/core';
 import { firstRound, getOilPattern, handicap, matchWinner, roundCount, roundName } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
@@ -194,7 +195,7 @@ export async function matchGame(
   pool: Pool,
   me: string,
   matchId: string,
-  setup: { name: string; styleId: string; hand: string; ballId: string },
+  setup: { name: string; styleId: string; hand: string; ballId: string; release?: Release | null },
 ) {
   return transaction(pool, async (c) => {
     const m = (await c.query<MatchRow>(`select * from tournament_matches where id = $1 for update`, [matchId])).rows[0];
@@ -217,8 +218,16 @@ export async function matchGame(
       [me, t.pattern_id, matchId],
     );
     await c.query(
-      `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers) values ($1, 0, $2, $3, $4, $5, $6, false)`,
-      [g.rows[0].id, me, setup.name.slice(0, 16), setup.styleId, setup.hand, setup.ballId],
+      `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers, release) values ($1, 0, $2, $3, $4, $5, $6, false, $7)`,
+      [
+        g.rows[0].id,
+        me,
+        setup.name.slice(0, 16),
+        setup.styleId,
+        setup.hand,
+        setup.ballId,
+        setup.release ? JSON.stringify(setup.release) : null,
+      ],
     );
     return g.rows[0].id;
   });

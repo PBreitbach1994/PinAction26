@@ -21,7 +21,7 @@ let onlineTab: Tab = 'live';
 /** The bowler's own setup, from the first "me" player in settings. */
 export function mySetup() {
   const me = settings.value.players.find((p) => p.isMe) ?? settings.value.players[0];
-  return { styleId: me.styleId, hand: me.hand, ballId: me.ballId };
+  return { styleId: me.styleId, hand: me.hand, ballId: me.ballId, release: me.release ?? null };
 }
 
 export function Online({ onBowlDuel, onBowl }: { onBowlDuel: (duel: Duel) => void; onBowl: (r: BowlRequest) => void }) {

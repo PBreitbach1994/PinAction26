@@ -1,4 +1,14 @@
-import type { Attributes, BowlerStyle, CareerState, Layout, PlayerSetup, ShotRecord, Standing, ThrowParams } from '@pinaction/core';
+import type {
+  Attributes,
+  BowlerStyle,
+  CareerState,
+  Layout,
+  PlayerSetup,
+  Release,
+  ShotRecord,
+  Standing,
+  ThrowParams,
+} from '@pinaction/core';
 
 export interface CloudflareStatus {
   enabled: boolean;
@@ -118,7 +128,7 @@ export interface TournamentDetail {
   entrants: { name: string; seed: number | null; average: number | null; isYou: boolean }[];
   rounds: { round: number; name: string; matches: BracketMatch[] }[];
 }
-type Setup = { styleId: string; hand: string; ballId: string };
+type Setup = { styleId: string; hand: string; ballId: string; release?: Release | null };
 
 /** Thin, typed wrapper around the server's /api. */
 
@@ -271,8 +281,7 @@ export const api = {
   duels: () => request<{ duels: Duel[] }>('GET', '/api/duels').then((r) => r.duels),
   createDuel: (opponentId: string, patternId: string) =>
     request<{ id: string }>('POST', '/api/duels', { opponentId, patternId }).then((r) => r.id),
-  duelGame: (id: string, setup: { styleId: string; hand: string; ballId: string }) =>
-    request<{ id: string }>('POST', `/api/duels/${id}/game`, setup).then((r) => r.id),
+  duelGame: (id: string, setup: Setup) => request<{ id: string }>('POST', `/api/duels/${id}/game`, setup).then((r) => r.id),
   declineDuel: (id: string) => request<void>('POST', `/api/duels/${id}/decline`),
 
   // Leagues

@@ -133,3 +133,24 @@ describe('career games', () => {
     );
   });
 });
+
+describe("a bowler's own release", () => {
+  it('is stored with the game, and throws must match it', async () => {
+    const release = { speedMph: 17.2, revRpm: 405, axisTiltDeg: 18, axisRotationDeg: 60 };
+    const id = (await api('POST', '/api/games', { patternId: 'house-40', lane: 0, players: [{ ...player, release }] })).json().id;
+    expect((await api('GET', `/api/games/${id}`)).json().game.players[0].release).toEqual(release);
+    const mine: ThrowParams = { ...THROW, speedMph: 17.2, revRpm: 405, axisTiltDeg: 18, axisRotationDeg: 60 };
+    let res = await api('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE, throw: { ...mine, axisRotationDeg: 45 } });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error).toMatch(/rotation/);
+    res = await api('POST', `/api/games/${id}/rolls`, { seq: 0, record: STRIKE, throw: mine });
+    expect(res.statusCode, res.body).toBe(200);
+    // Out-of-human-range numbers are refused when the game is created.
+    const bad = await api('POST', '/api/games', {
+      patternId: 'house-40',
+      lane: 0,
+      players: [{ ...player, release: { ...release, revRpm: 2000 } }],
+    });
+    expect(bad.statusCode).toBe(400);
+  });
+});

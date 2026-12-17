@@ -1,3 +1,4 @@
+import type { Release } from '@pinaction/core';
 import { average, getOilPattern, handicap, matchPoints, roundRobin, type WeekEntry } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
@@ -227,7 +228,7 @@ export async function leagueGame(
   pool: Pool,
   me: string,
   id: string,
-  setup: { name: string; styleId: string; hand: string; ballId: string },
+  setup: { name: string; styleId: string; hand: string; ballId: string; release?: Release | null },
 ) {
   return transaction(pool, async (c) => {
     const l = await loadLeague(c, id);
@@ -259,8 +260,16 @@ export async function leagueGame(
       [me, l.pattern_id, id, week],
     );
     await c.query(
-      `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers) values ($1, 0, $2, $3, $4, $5, $6, false)`,
-      [g.rows[0].id, me, setup.name.slice(0, 16), setup.styleId, setup.hand, setup.ballId],
+      `insert into game_players (game_id, slot, user_id, name, style_id, hand, ball_id, bumpers, release) values ($1, 0, $2, $3, $4, $5, $6, false, $7)`,
+      [
+        g.rows[0].id,
+        me,
+        setup.name.slice(0, 16),
+        setup.styleId,
+        setup.hand,
+        setup.ballId,
+        setup.release ? JSON.stringify(setup.release) : null,
+      ],
     );
     return g.rows[0].id;
   });

@@ -8,6 +8,7 @@ import {
   getOilPattern,
   laneConditions,
   getStyle,
+  physicalGame,
   Match,
   maxChallengeScore,
   scoreChallenge,
@@ -52,15 +53,20 @@ export type ClientPlayer = PlayerSetup & {
   bowler?: BowlerOverride;
 };
 
-/** The physical numbers to throw with for a player. */
-export function bowlerFor(p: ClientPlayer): BowlerOverride & { meterFallTime: number } {
+/**
+ * The physical numbers to throw with for a player: a career bowler's
+ * attributes, else their own measured release, else their style's.
+ */
+export function bowlerFor(p: ClientPlayer): BowlerOverride & { meterFallTime: number; axisRotationDeg: number } {
   const s = getStyle(p.styleId);
+  const g = physicalGame(p);
   const o = p.bowler;
   return {
-    revRate: o?.revRate ?? s.revRate,
-    speedRange: o?.speedRange ?? s.speedRange,
+    revRate: o?.revRate ?? g.revRate,
+    speedRange: o?.speedRange ?? g.speedRange,
     accuracy: o?.accuracy ?? s.accuracy,
-    axisTilt: o?.axisTilt ?? s.axisTilt,
+    axisTilt: o?.axisTilt ?? g.axisTilt,
+    axisRotationDeg: g.axisRotationDeg,
     meterFallTime: o?.meterFallTime ?? 1,
   };
 }

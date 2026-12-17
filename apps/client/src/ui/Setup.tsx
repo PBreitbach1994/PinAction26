@@ -1,6 +1,9 @@
-import { useEffect } from 'preact/hooks';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import {
+  invalidRelease,
+  physicalGame,
+  RELEASE_LIMITS,
+  type Release,
   BOWLER_STYLES,
   describeTopography,
   getBall,
@@ -131,6 +134,7 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
                 ))}
               </select>
             </label>
+            <ReleaseEditor release={p.release ?? null} styleId={p.styleId} onChange={(release) => setPlayer(i, { release })} />
             <BagEditor
               bag={p.bag?.length ? p.bag : [{ ballId: p.ballId }]}
               onChange={(bag) => setPlayer(i, { bag, ballId: bag[0].ballId })}
@@ -175,7 +179,11 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
       </section>
       <div class="setup-actions">
         <button onClick={() => navigate('menu')}>Back</button>
-        <button class="primary big" onClick={() => onStart(players, s.patternId, s.lane)}>
+        <button
+          class="primary big"
+          disabled={players.some((p) => p.release && invalidRelease(p.release))}
+          onClick={() => onStart(players, s.patternId, s.lane)}
+        >
           Start game
         </button>
       </div>
@@ -221,6 +229,83 @@ function BagEditor({ bag, onChange, onAdd }: { bag: BagBall[]; onChange: (b: Bag
         <button class="secondary" onClick={onAdd}>
           + Add a ball
         </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A bowler's own numbers from a sensor or tracker (Storm Sensor, Specto...).
+ * Without them the style's typical numbers are used.
+ */
+function ReleaseEditor({
+  release,
+  styleId,
+  onChange,
+}: {
+  release: Release | null;
+  styleId: string;
+  onChange: (r: Release | null) => void;
+}) {
+  const g = physicalGame({ styleId });
+  const fields: { key: keyof Release; label: string; unit: string; step: number }[] = [
+    { key: 'speedMph', label: 'Release speed', unit: 'mph', step: 0.1 },
+    { key: 'revRpm', label: 'Rev rate', unit: 'rpm', step: 5 },
+    { key: 'axisTiltDeg', label: 'Axis tilt', unit: '°', step: 1 },
+    { key: 'axisRotationDeg', label: 'Axis rotation', unit: '°', step: 1 },
+  ];
+  const error = release ? invalidRelease(release) : null;
+  return (
+    <div class="release-editor">
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={!!release}
+          onChange={(e) =>
+            onChange(
+              e.currentTarget.checked
+                ? {
+                    speedMph: (g.speedRange[0] + g.speedRange[1]) / 2,
+                    revRpm: g.revRate,
+                    axisTiltDeg: g.axisTilt,
+                    axisRotationDeg: g.axisRotationDeg,
+                  }
+                : null,
+            )
+          }
+        />
+        Use my own numbers (from a sensor or tracker)
+      </label>
+      {release ? (
+        <>
+          <div class="release-grid">
+            {fields.map((f) => (
+              <label key={f.key}>
+                {f.label} ({f.unit})
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step={f.step}
+                  min={RELEASE_LIMITS[f.key][0]}
+                  max={RELEASE_LIMITS[f.key][1]}
+                  value={release[f.key]}
+                  onInput={(e) => onChange({ ...release, [f.key]: Number(e.currentTarget.value) })}
+                />
+              </label>
+            ))}
+          </div>
+          {error ? (
+            <p class="error small">{error}</p>
+          ) : (
+            <p class="muted small">
+              Your usual speed is a normal (70%) shot on the power meter. Hook comes from your ball (cover, surface, layout) and your line.
+            </p>
+          )}
+        </>
+      ) : (
+        <p class="muted small">
+          Using the style's numbers: {g.revRate} rpm, tilt {g.axisTilt}°, rotation {g.axisRotationDeg}°.
+        </p>
       )}
     </div>
   );

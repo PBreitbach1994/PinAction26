@@ -235,4 +235,11 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table rolls add column device_record jsonb;
     `,
   },
+  {
+    name: '008_bowler_release',
+    sql: `
+      -- A bowler's own measured release (speed, revs, tilt, rotation), if they entered one.
+      alter table game_players add column release jsonb;
+    `,
+  },
 ];

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BALLS, BOWLER_STYLES, OIL_PATTERNS } from '@pinaction/core';
+import { BALLS, BOWLER_STYLES, OIL_PATTERNS, RELEASE_LIMITS } from '@pinaction/core';
 
 const ids = <T extends { id: string }>(list: T[]) => list.map((x) => x.id) as [string, ...string[]];
 
@@ -32,6 +32,16 @@ export const updateMeSchema = z
   })
   .strict();
 
+/** A bowler's measured release (RELEASE_LIMITS in core). */
+export const releaseSchema = z
+  .object({
+    speedMph: z.number().min(RELEASE_LIMITS.speedMph[0]).max(RELEASE_LIMITS.speedMph[1]),
+    revRpm: z.number().min(RELEASE_LIMITS.revRpm[0]).max(RELEASE_LIMITS.revRpm[1]),
+    axisTiltDeg: z.number().min(RELEASE_LIMITS.axisTiltDeg[0]).max(RELEASE_LIMITS.axisTiltDeg[1]),
+    axisRotationDeg: z.number().min(RELEASE_LIMITS.axisRotationDeg[0]).max(RELEASE_LIMITS.axisRotationDeg[1]),
+  })
+  .strict();
+
 export const playerSchema = z
   .object({
     name: name(16),
@@ -39,6 +49,7 @@ export const playerSchema = z
     hand,
     ballId,
     bumpers: z.boolean(),
+    release: releaseSchema.nullish(),
     /** This bowler is the signed-in user (their stats count). */
     isMe: z.boolean().default(false),
   })
@@ -156,7 +167,7 @@ export const attemptSchema = z
   .strict();
 
 export const createDuelSchema = z.object({ opponentId: z.uuid(), patternId }).strict();
-export const duelGameSchema = z.object({ styleId, hand, ballId }).strict();
+export const duelGameSchema = z.object({ styleId, hand, ballId, release: releaseSchema.nullish() }).strict();
 
 export const createLeagueSchema = z
   .object({

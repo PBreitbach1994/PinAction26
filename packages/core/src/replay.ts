@@ -1,5 +1,5 @@
 import { getBall } from './balls';
-import { getStyle } from './bowler';
+import { getStyle, physicalGame, type Release } from './bowler';
 import { releaseQuality } from './meter';
 import { ATTRIBUTE_MAX, ATTRIBUTE_MIN } from './career';
 import { laneSurfaceForLane, LANE_SURFACES, type LaneSurface } from './contact';
@@ -45,35 +45,48 @@ export function replayNextBall(R: Rapier, match: Match, lane: number, t: ThrowPa
 /**
  * Is this a throw the bowler could have made? The timing meter itself can't
  * be checked (a perfectly timed release is legitimate), but everything else
- * comes from fixed formulas (throwFor in the client, careerBowler, the
- * meter), so the throw must use the bowler's hand and style tilt, a real
- * ball, and speed, revs and release error inside what those formulas can
- * produce for the best possible career attributes. Returns a reason, or null.
+ * comes from fixed formulas (throwFor in the client, physicalGame,
+ * careerBowler, the meter), so the throw must use the bowler's hand, tilt
+ * and rotation, a real ball, and speed, revs and release error inside what
+ * those formulas can produce (for career bowlers, with the best possible
+ * attributes). Returns a reason, or null.
  */
-export function implausibleThrow(t: ThrowParams, player: { hand: string; styleId: string }): string | null {
+export function implausibleThrow(t: ThrowParams, player: { hand: string; styleId: string; release?: Release | null }): string | null {
   const finite = [t.laydownBoard, t.targetBoard, t.speedMph, t.revRpm, t.axisRotationDeg, t.axisTiltDeg, t.launchErrorDeg];
   if (!finite.every(Number.isFinite)) return 'throw has a missing or invalid number';
   if (t.hand !== player.hand) return 'wrong hand';
   if (getBall(t.ballId).id !== t.ballId) return 'unknown ball';
   if (t.laydownBoard < 1 || t.laydownBoard > 39 || t.targetBoard < -5 || t.targetBoard > 45) return 'aim is off the lane';
-  const l = throwLimits(player.styleId);
+  const l = throwLimits(player);
   const eps = 1e-6;
   if (t.speedMph < l.speed[0] - eps || t.speedMph > l.speed[1] + eps)
-    return `speed ${t.speedMph.toFixed(1)} mph is outside this style's range`;
-  if (t.revRpm < l.revs[0] - eps || t.revRpm > l.revs[1] + eps) return `${t.revRpm.toFixed(0)} rpm is outside this style's range`;
-  if (Math.abs(t.axisTiltDeg - l.axisTilt) > eps) return 'axis tilt does not match the style';
-  if (t.axisRotationDeg < 0 || t.axisRotationDeg > 90) return 'axis rotation out of range';
+    return `speed ${t.speedMph.toFixed(1)} mph is outside this bowler's range`;
+  if (t.revRpm < l.revs[0] - eps || t.revRpm > l.revs[1] + eps) return `${t.revRpm.toFixed(0)} rpm is outside this bowler's range`;
+  if (Math.abs(t.axisTiltDeg - l.axisTilt) > eps) return "axis tilt does not match the bowler's release";
+  if (Math.abs(t.axisRotationDeg - l.axisRotation) > eps) return "axis rotation does not match the bowler's release";
   if (Math.abs(t.launchErrorDeg) > l.launchError + eps) return 'release error out of range';
   return null;
 }
 
 /**
- * The extremes the game's own formulas can produce for a style: career
- * attributes run from 20 to 99 (factor -0.6 .. +0.98), a mistimed release
- * cuts revs by up to 30% and misses by at most 4 timing windows.
+ * The extremes the game's own formulas can produce for a bowler. With a
+ * measured release, exactly that release (a mistimed shot loses up to 30% of
+ * its revs). With a style, career attributes run from 20 to 99 (factor -0.6
+ * .. +0.98). A miss is at most 4 timing windows.
  */
-export function throwLimits(styleId: string) {
-  const s = getStyle(styleId);
+export function throwLimits(player: { styleId: string; release?: Release | null }) {
+  const g = physicalGame(player);
+  const launchError = releaseQuality(1e9, 1).launchErrorDeg;
+  if (player.release) {
+    return {
+      speed: g.speedRange,
+      revs: [g.revRate * 0.7, g.revRate] as [number, number],
+      axisTilt: g.axisTilt,
+      axisRotation: g.axisRotationDeg,
+      launchError,
+    };
+  }
+  const s = getStyle(player.styleId);
   const f = (v: number) => (v - 50) / 50; // as in careerBowler
   const fMin = f(ATTRIBUTE_MIN);
   const fMax = f(ATTRIBUTE_MAX);
@@ -81,7 +94,7 @@ export function throwLimits(styleId: string) {
     speed: [s.speedRange[0], s.speedRange[1] + 2.5 * fMax] as [number, number],
     revs: [Math.round(s.revRate * (1 + 0.25 * fMin)) * 0.7, Math.round(s.revRate * (1 + 0.25 * fMax))] as [number, number],
     axisTilt: s.axisTilt,
-    // The meter caps a miss at 4 windows, whatever the timing.
-    launchError: releaseQuality(1e9, 1).launchErrorDeg,
+    axisRotation: g.axisRotationDeg,
+    launchError,
   };
 }

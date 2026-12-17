@@ -1,9 +1,9 @@
 import { getBall, getStyle } from '@pinaction/core';
 import type { GameController } from '../game/controller';
 import { game } from '../game/controller';
-import { bagFor } from '../game/session';
+import { bagFor, bowlerFor } from '../game/session';
 
-/** Laydown, target, hook and ball controls. Buttons move left/right on screen whatever the hand. */
+/** Laydown, target and ball controls (hook comes from the ball and the line). Buttons move left/right on screen whatever the hand. */
 export function AimPanel({ ctl }: { ctl: GameController }) {
   const a = game.aim.value;
   const session = ctl.session!;
@@ -12,8 +12,8 @@ export function AimPanel({ ctl }: { ctl: GameController }) {
   // Boards count from the bowler's hand side: for a right-hander moving left means a higher board.
   const left = player.hand === 'right' ? 1 : -1;
   const disabled = game.phase.value !== 'aiming';
-  const hook = a.axisRotationDeg;
-  const hookLabel = hook < 15 ? 'Straight' : hook < 35 ? 'Light' : hook < 55 ? 'Medium' : hook < 75 ? 'Strong' : 'Max';
+  const b = bowlerFor(player);
+  const ball = bag[game.bagIndex.value] ?? bag[0];
   return (
     <div class="panel aim">
       <div class="panel-title aim-head">
@@ -41,15 +41,11 @@ export function AimPanel({ ctl }: { ctl: GameController }) {
             ▶
           </button>
         </Row>
-        <Row label="Hook" value={`${hookLabel} (${hook}°)`} hint="W / S">
-          <button disabled={disabled} onClick={() => ctl.adjustAim({ axisRotationDeg: hook - 5 })} aria-label="Less hook">
-            −
-          </button>
-          <button disabled={disabled} onClick={() => ctl.adjustAim({ axisRotationDeg: hook + 5 })} aria-label="More hook">
-            +
-          </button>
-        </Row>
       </div>
+      <p class="release muted small" title="Your release: change hook with the ball (cover, surface, layout) and your line">
+        {player.release ? 'Your release' : 'Release'}: {Math.round(b.revRate)} rpm · tilt {b.axisTilt}° · rotation {b.axisRotationDeg}° ·{' '}
+        {getBall(ball.ballId).name}
+      </p>
       {bag.length > 1 && (
         <div class="ball-picker" role="group" aria-label="Ball">
           {bag.map((b, i) => (

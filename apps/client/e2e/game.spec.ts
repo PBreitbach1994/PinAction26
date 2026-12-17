@@ -128,3 +128,36 @@ test("if the device's result ever differs, the server's wins and the game shows 
   }
   expect(errors).toEqual([]);
 });
+
+test("a bowler's own numbers: entered once, thrown with, and accepted by the server", async ({ page }) => {
+  test.slow();
+  const throws: { revRpm: number; axisTiltDeg: number; axisRotationDeg: number; speedMph: number }[] = [];
+  const replies: { verified: boolean; corrected: boolean }[] = [];
+  page.on('request', (r) => {
+    if (/\/rolls$/.test(r.url()) && r.method() === 'POST') throws.push(r.postDataJSON().throw);
+  });
+  page.on('response', async (r) => {
+    if (/\/rolls$/.test(r.url()) && r.request().method() === 'POST') replies.push(await r.json());
+  });
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
+  await page.getByLabel('Use my own numbers').check();
+  // A real sensor session: 17.2 mph, 405 rpm, 18° tilt, 60° rotation.
+  await page.getByLabel('Release speed (mph)').fill('17.2');
+  await page.getByLabel('Rev rate (rpm)').fill('405');
+  await page.getByLabel('Axis tilt (°)').fill('18');
+  await page.getByLabel('Axis rotation (°)').fill('60');
+  await page.getByLabel('Rev rate (rpm)').fill('2000');
+  await expect(page.getByRole('button', { name: 'Start game' })).toBeDisabled();
+  await page.getByLabel('Rev rate (rpm)').fill('405');
+  await page.getByRole('button', { name: 'Start game' }).click();
+  // No per-shot hook control: the release is shown instead.
+  await expect(page.getByRole('button', { name: /hook/i })).toHaveCount(0);
+  await expect(page.locator('.release')).toContainText('tilt 18° · rotation 60°');
+  await bowl(page);
+  await expect.poll(() => replies.length, { timeout: SLOW ? 150_000 : 45_000 }).toBe(1);
+  expect(throws[0]).toMatchObject({ axisTiltDeg: 18, axisRotationDeg: 60 });
+  expect(throws[0].revRpm).toBeLessThanOrEqual(405);
+  expect(replies[0]).toMatchObject({ verified: true, corrected: false });
+  expect(errors).toEqual([]);
+});

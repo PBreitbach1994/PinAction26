@@ -3,6 +3,8 @@ import {
   BOWLER_STYLES,
   careerBowler,
   implausibleThrow,
+  invalidRelease,
+  physicalGame,
   initPhysics,
   LaneSim,
   laneSurfaceForLane,
@@ -119,7 +121,7 @@ describe('plausible throws', () => {
               targetBoard: 10,
               speedMph: powerToSpeed(power, b.speedRange),
               revRpm: b.revRate * rel.revFactor,
-              axisRotationDeg: 45,
+              axisRotationDeg: style.defaultAim.axisRotationDeg,
               axisTiltDeg: b.axisTilt,
               launchErrorDeg: rel.launchErrorDeg,
             };
@@ -141,5 +143,34 @@ describe('plausible throws', () => {
     expect(implausibleThrow({ ...ok, ballId: 'made-up' }, player('tweener'))).toMatch(/ball/);
     expect(implausibleThrow({ ...ok, speedMph: NaN }, player('tweener'))).toMatch(/invalid/);
     expect(implausibleThrow({ ...ok, laydownBoard: 60 }, player('tweener'))).toMatch(/off the lane/);
+    // Rotation is the bowler's, not chosen per shot.
+    expect(implausibleThrow({ ...ok, axisRotationDeg: 80 }, player('tweener'))).toMatch(/rotation/);
+  });
+
+  it("a bowler's measured release (e.g. from a Storm Sensor) sets their speed band, revs, tilt and rotation", () => {
+    // Numbers from a real sensor session: 17.2 mph, 405 rpm, 18° tilt, 60° rotation.
+    const release = { speedMph: 17.2, revRpm: 405, axisTiltDeg: 18, axisRotationDeg: 60 };
+    const me = { hand: 'right', styleId: 'tweener', release };
+    const g = physicalGame(me);
+    // Their usual speed is a normal (70%) shot.
+    expect(powerToSpeed(0.7, g.speedRange)).toBeCloseTo(17.2, 9);
+    const t = (power: number, timing: number): ThrowParams => {
+      const rel = releaseQuality(timing, 1);
+      return {
+        ...TWEENER,
+        speedMph: powerToSpeed(power, g.speedRange),
+        revRpm: g.revRate * rel.revFactor,
+        axisTiltDeg: g.axisTilt,
+        axisRotationDeg: g.axisRotationDeg,
+        launchErrorDeg: rel.launchErrorDeg,
+      };
+    };
+    for (const p of [0, 0.7, 1]) for (const timing of [-1, 0, 1]) expect(implausibleThrow(t(p, timing), me)).toBeNull();
+    // Someone else's numbers are refused.
+    expect(implausibleThrow({ ...t(0.7, 0), revRpm: 500 }, me)).toMatch(/rpm/);
+    expect(implausibleThrow({ ...t(0.7, 0), axisTiltDeg: 14 }, me)).toMatch(/tilt/);
+    expect(implausibleThrow({ ...t(0.7, 0), axisRotationDeg: 45 }, me)).toMatch(/rotation/);
+    expect(invalidRelease(release)).toBeNull();
+    expect(invalidRelease({ ...release, revRpm: 1200 })).toMatch(/revRpm/);
   });
 });

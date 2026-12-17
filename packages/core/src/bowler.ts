@@ -85,3 +85,56 @@ export function getStyle(id: string): BowlerStyle {
 }
 
 export type Hand = 'right' | 'left';
+
+/**
+ * A bowler's own release, as measured by a tracker or sensor (e.g. a Storm
+ * Sensor or Kegel Specto): their usual release speed, rev rate, axis tilt
+ * and axis rotation. These belong to the bowler, not to a shot: to hook more
+ * or less you change balls (cover, surface, layout) or your line.
+ */
+export interface Release {
+  speedMph: number;
+  revRpm: number;
+  axisTiltDeg: number;
+  axisRotationDeg: number;
+}
+
+/** What a human release can be (wider than anyone's). */
+export const RELEASE_LIMITS: Record<keyof Release, [number, number]> = {
+  speedMph: [8, 25],
+  revRpm: [50, 700],
+  axisTiltDeg: [0, 45],
+  axisRotationDeg: [0, 90],
+};
+
+/**
+ * The physical game a player throws with: their measured release if they
+ * entered one, otherwise their style's. The power meter covers a band of
+ * speeds; a measured speed sits at 70% power (a normal shot), with room to
+ * throw a little harder or softer.
+ */
+export function physicalGame(setup: { styleId: string; release?: Release | null }): {
+  revRate: number;
+  axisTilt: number;
+  axisRotationDeg: number;
+  speedRange: [number, number];
+} {
+  const s = getStyle(setup.styleId);
+  const r = setup.release;
+  if (!r) return { revRate: s.revRate, axisTilt: s.axisTilt, axisRotationDeg: s.defaultAim.axisRotationDeg, speedRange: s.speedRange };
+  return {
+    revRate: r.revRpm,
+    axisTilt: r.axisTiltDeg,
+    axisRotationDeg: r.axisRotationDeg,
+    speedRange: [r.speedMph - 2.8, r.speedMph + 1.2],
+  };
+}
+
+/** A release's problems, or null if it's within human limits. */
+export function invalidRelease(r: Release): string | null {
+  for (const [k, [lo, hi]] of Object.entries(RELEASE_LIMITS) as [keyof Release, [number, number]][]) {
+    const v = r[k];
+    if (!Number.isFinite(v) || v < lo || v > hi) return `${k} must be between ${lo} and ${hi}`;
+  }
+  return null;
+}

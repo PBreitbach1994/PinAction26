@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import type { ShotAnalysis, ShotRecord, ThrowParams } from '@pinaction/core';
+import type { Release, ShotAnalysis, ShotRecord, ThrowParams } from '@pinaction/core';
 
 /**
  * The connection to a live room. One WebSocket to /api/live; the server sends
@@ -43,6 +43,8 @@ export interface Setup {
   styleId: string;
   hand: 'right' | 'left';
   ballId: string;
+  /** The bowler's own measured release, if entered. */
+  release?: Release | null;
 }
 
 export const liveRoom = signal<LiveRoom | null>(null);

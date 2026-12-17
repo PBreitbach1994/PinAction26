@@ -7,7 +7,8 @@ export function Help() {
       <h3>1. Line up</h3>
       <p>
         Pick where you <b>stand</b> (the board you lay the ball down on) and where you <b>aim</b> (the board you roll over at the arrows, 15
-        ft down the lane). The dashed line shows your path. Choose how much <b>hook</b> to put on the ball.
+        ft down the lane). The dashed line shows your path. Your release (speed, revs, tilt, rotation) is your bowler's own: enter your
+        sensor or tracker numbers in Play. To hook more or less, change <b>balls</b> (cover, surface, layout) or your line.
       </p>
       <h3>2. Swing</h3>
       <p>
@@ -32,9 +33,6 @@ export function Help() {
         </li>
         <li>
           <kbd>←</kbd> <kbd>→</kbd> move your target
-        </li>
-        <li>
-          <kbd>W</kbd> <kbd>S</kbd> more / less hook
         </li>
         <li>
           <kbd>C</kbd> find my line · <kbd>O</kbd> show oil · <kbd>M</kbd> mute
