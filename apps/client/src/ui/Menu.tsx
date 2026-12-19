@@ -68,6 +68,7 @@ export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: 
             <button onClick={() => navigate('history')}>History</button>
           </div>
         )}
+        {signedIn && <button onClick={() => navigate('records')}>🏅 Honor board</button>}
         {isAdmin && <button onClick={() => navigate('admin')}>Admin: player list</button>}
         <div class="menu-row">
           <button onClick={() => navigate('settings')}>Settings</button>

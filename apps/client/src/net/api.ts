@@ -111,6 +111,21 @@ export interface TournamentSummary {
   joined: boolean;
   champion: string | null;
 }
+export interface RecordEntry {
+  name: string;
+  score: number;
+  date: string;
+  gameIds: string[];
+}
+
+export interface HouseRecords {
+  /** YYYY-MM */
+  month: string;
+  highGame: { allTime: RecordEntry[]; month: RecordEntry[] };
+  highSeries: { allTime: RecordEntry[]; month: RecordEntry[] };
+  honorRoll: (RecordEntry & { id: string })[];
+}
+
 export interface LeaguePair {
   a: string;
   b: string | null;
@@ -185,7 +200,8 @@ export interface Replay {
   pair: boolean;
   status: GameStatus;
   createdAt: string;
-  players: (PlayerSetup & { slot: number; score: number | null })[];
+  players: (PlayerSetup & { slot: number; score: number | null; isMe?: boolean })[];
+  completedAt?: string | null;
   balls: { seq: number; seat: number; record: ShotRecord; throw: ThrowParams | null; analysis: Record<string, unknown> | null }[];
 }
 
@@ -312,6 +328,7 @@ export const api = {
   game: (id: string) => request<{ game: GameDetail }>('GET', `/api/games/${id}`).then((r) => r.game),
   createGame: (body: NewGame) => request<{ id: string }>('POST', '/api/games', body).then((r) => r.id),
   /** The reply's `record` is the ball as saved: the server's own replay of the throw. */
+  records: () => request<HouseRecords>('GET', '/api/records'),
   liveRooms: () => request<{ rooms: WatchableRoom[] }>('GET', '/api/live/rooms').then((r) => r.rooms),
   replay: (id: string) => request<{ replay: Replay }>('GET', `/api/games/${id}/replay`).then((r) => r.replay),
   addRoll: (id: string, body: RollBody) =>

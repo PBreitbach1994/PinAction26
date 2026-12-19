@@ -6,7 +6,7 @@ import { createTestApp } from './helpers';
 let t: Awaited<ReturnType<typeof createTestApp>>;
 let app: FastifyInstance;
 beforeAll(async () => {
-  t = await createTestApp();
+  t = await createTestApp(true, false, { recordsCacheMs: 0 });
   app = t.app;
 });
 afterAll(async () => t.close());
@@ -22,15 +22,16 @@ const leave = (pins: number[]): ShotRecord => ({
   track: [],
 });
 
-async function bowlGame(records: ShotRecord[]) {
+async function bowlGame(records: ShotRecord[], user = ME, bumpers = false) {
+  const as = (method: 'GET' | 'POST', url: string, body?: unknown) =>
+    app.inject({ method, url, payload: body as object, headers: { 'x-test-user': user } });
   const id = (
-    await api('POST', '/api/games', {
+    await as('POST', '/api/games', {
       patternId: 'house-40',
-      players: [{ name: 'Me', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false, isMe: true }],
+      players: [{ name: 'Me', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers, isMe: true }],
     })
   ).json().id;
-  for (const [seq, record] of records.entries())
-    expect((await api('POST', `/api/games/${id}/rolls`, { seq, record })).statusCode).toBe(200);
+  for (const [seq, record] of records.entries()) expect((await as('POST', `/api/games/${id}/rolls`, { seq, record })).statusCode).toBe(200);
   return id;
 }
 
@@ -55,5 +56,21 @@ describe('honor scores', () => {
       sparePct: 100,
       singlePinPct: 100,
     });
+  });
+
+  it('the house records and honor board cover every bowler, and bumpers games do not count', async () => {
+    // Another bowler: a 300 with bumpers (not a record) and a 9-pin-a-frame 90.
+    await bowlGame(Array(12).fill(STRIKE), 'bumpy@example.com', true);
+    const ninety = Array.from({ length: 10 }, () => [leave([10]), leave([10])]).flat();
+    await bowlGame(ninety, 'bumpy@example.com');
+    const r = (await api('GET', '/api/records')).json();
+    expect(r.highGame.allTime.map((e: { score: number }) => e.score)).toEqual([300, 300, 290, 90]);
+    expect(r.highGame.allTime[0]).toMatchObject({ name: expect.any(String), gameIds: [expect.any(String)] });
+    expect(r.highGame.month).toHaveLength(4);
+    expect(r.highSeries.allTime.map((e: { score: number }) => e.score)).toEqual([890]);
+    const roll = r.honorRoll.map((h: { id: string }) => h.id).sort();
+    // The bumpers 300 isn't on the board; milestones aren't honor scores.
+    expect(roll).toEqual(['eleven-in-a-row', 'perfect', 'perfect', 'series-800']);
+    expect((await app.inject({ method: 'GET', url: '/api/records' })).statusCode).toBe(401);
   });
 });

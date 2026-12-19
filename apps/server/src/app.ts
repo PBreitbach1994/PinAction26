@@ -6,7 +6,7 @@ import * as tournaments from './tournaments';
 import { LiveRooms } from './live';
 import { inlineReplayer, type Replayer } from './replayer';
 import { onlineTodo } from './todo';
-import { honorsAndStats } from './honors';
+import { honorsAndStats, houseRecords } from './honors';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
 import type { Pool } from './db';
@@ -65,6 +65,8 @@ export interface AppOptions {
   cloudflare?: CloudflareSync;
   /** How long a live game waits for a disconnected bowler before counting their balls as misses. */
   liveForfeitAfterMs?: number;
+  /** How long the house records are cached (tests use 0). */
+  recordsCacheMs?: number;
   /** Replays throws to check them (default: on the request's own thread). */
   replayer?: Replayer;
   logger?: boolean;
@@ -185,9 +187,22 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return { stats: await userStats(opts.pool, user.id) };
   });
 
+  // House records and the honor board (shared by everyone; cached briefly).
+  let records: { at: number; value: Promise<Awaited<ReturnType<typeof houseRecords>>> } | null = null;
+  app.get('/api/records', async (req) => {
+    await requireUser(req);
+    if (!records || Date.now() - records.at > (opts.recordsCacheMs ?? 60_000)) {
+      const value = houseRecords(opts.pool);
+      records = { at: Date.now(), value };
+      value.catch(() => (records = null));
+    }
+    return records.value;
+  });
+
   app.get('/api/me/honors', async (req) => {
     const user = await requireUser(req);
-    return honorsAndStats(opts.pool, user.id);
+    const { honors, stats } = await honorsAndStats(opts.pool, user.id);
+    return { honors, stats };
   });
 
   app.post('/api/games', async (req, reply) => {
@@ -203,9 +218,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   app.get('/api/games/:id/replay', async (req) => {
-    await requireUser(req);
+    const user = await requireUser(req);
     const { id } = gameIdSchema.parse(req.params);
-    return { replay: await getReplay(opts.pool, id) };
+    return { replay: await getReplay(opts.pool, id, user.id) };
   });
 
   app.get('/api/games/:id', async (req) => {

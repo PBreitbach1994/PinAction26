@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { BALLS, BOWLER_STYLES, HONORS } from '@pinaction/core';
+import { BALLS, BOWLER_STYLES, getOilPattern, HONORS } from '@pinaction/core';
+import { ScoreCardDialog, sheetFromReplay, type ScoreCard } from './scoreCard';
 import { account } from '../net/account';
 import { api, type Honors, type Stats } from '../net/api';
 import { navigate } from './nav';
@@ -169,6 +170,22 @@ const pct = (v: number | null) => (v === null ? '—' : `${v}%`);
 
 /** Honor scores first, then milestones, newest first within each. */
 function HonorRoll({ honors, onWatch }: { honors: Honors['honors']; onWatch?: (gameId: string) => void }) {
+  const [card, setCard] = useState<ScoreCard | null>(null);
+  const share = async (h: Honors['honors'][number]) => {
+    try {
+      const games = await Promise.all(h.gameIds.map((id) => api.replay(id)));
+      const sheets = games.map((g) => sheetFromReplay(g));
+      const series = h.gameIds.length > 1;
+      setCard({
+        headline: series ? `${h.score} SERIES` : HONORS[h.id].kind === 'honor' ? HONORS[h.id].name.toUpperCase() : `${h.score} GAME`,
+        name: sheets[0].name,
+        details: [new Date(h.date).toLocaleDateString(), getOilPattern(games[0].patternId).name].join(' · '),
+        sheets: sheets.map((s) => s.sheet),
+      });
+    } catch (e) {
+      window.alert((e as Error).message);
+    }
+  };
   const of = (kind: 'honor' | 'milestone') => honors.filter((h) => HONORS[h.id].kind === kind);
   const list = (items: Honors['honors']) => (
     <ul class="honor-list">
@@ -180,6 +197,14 @@ function HonorRoll({ honors, onWatch }: { honors: Honors['honors']; onWatch?: (g
             <span class="muted small"> · {new Date(h.date).toLocaleDateString()}</span>
             <div class="muted small">{HONORS[h.id].description}</div>
           </span>
+          <button
+            class="honor-watch"
+            onClick={() => void share(h)}
+            aria-label={`Share a score card of the ${HONORS[h.id].name}`}
+            title="Score card"
+          >
+            📷
+          </button>
           {onWatch && (
             <button class="honor-watch" onClick={() => onWatch(h.gameIds[0])} aria-label={`Watch the ${HONORS[h.id].name}`}>
               ▶
@@ -193,6 +218,7 @@ function HonorRoll({ honors, onWatch }: { honors: Honors['honors']; onWatch?: (g
   const milestones = of('milestone');
   return (
     <>
+      {card && <ScoreCardDialog card={card} onClose={() => setCard(null)} />}
       <h3>Honor scores</h3>
       {top.length ? list(top) : <p class="muted">None yet: 300 games, 299s, 11 in a row, 700 and 800 series and the 7-10 show up here.</p>}
       {milestones.length > 0 && (

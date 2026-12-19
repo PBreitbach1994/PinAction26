@@ -14,6 +14,7 @@ export type Screen =
   | 'career'
   | 'challenges'
   | 'online'
+  | 'records'
   | 'error';
 
 export const screen = signal<Screen>('loading');

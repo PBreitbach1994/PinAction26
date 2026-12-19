@@ -1,5 +1,6 @@
 import {
   gameHonors,
+  HONORS,
   gameReport,
   Match,
   seriesHonor,
@@ -20,6 +21,7 @@ interface Row {
   league_week: number | null;
   career_entry_id: string | null;
   slot: number;
+  bumpers: boolean;
 }
 
 export interface Honor {
@@ -44,7 +46,7 @@ const SESSION_GAP_MS = 3 * 3600_000;
 export async function honorsAndStats(db: Db, userId: string) {
   const games = (
     await db.query<Row>(
-      `select g.id, g.pattern_id, g.pair, g.completed_at, g.league_id, g.league_week, g.career_entry_id, p.slot
+      `select g.id, g.pattern_id, g.pair, g.completed_at, g.league_id, g.league_week, g.career_entry_id, p.slot, p.bumpers
          from games g join game_players p on p.game_id = g.id
         where p.user_id = $1 and g.status = 'complete' and p.score is not null
         order by g.completed_at, g.id`,
@@ -130,12 +132,20 @@ export async function honorsAndStats(db: Db, userId: string) {
     list.push(r);
     sets.set(key, list);
   }
+  /** Every three-game set (for records), bumpers games left out of records. */
+  const series: { score: number; date: string; gameIds: string[]; bumpers: boolean }[] = [];
   for (const list of sets.values()) {
     for (let i = 0; i + 3 <= list.length; i += 3) {
       const three = list.slice(i, i + 3);
       const total = three.reduce((s, x) => s + x.report.score, 0);
       const id = seriesHonor(total);
       if (id) honors.push({ id, date: at(three[2].game), score: total, gameIds: three.map((x) => x.game.id) });
+      series.push({
+        score: total,
+        date: at(three[2].game),
+        gameIds: three.map((x) => x.game.id),
+        bumpers: three.some((x) => x.game.bumpers),
+      });
     }
   }
   honors.sort((a, b) => b.date.localeCompare(a.date));
@@ -145,6 +155,9 @@ export async function honorsAndStats(db: Db, userId: string) {
   const spareChances = sum((r) => r.spareChances);
   return {
     honors,
+    series,
+    /** Games with bumpers, which don't count for records. */
+    bumperGames: new Set(reports.filter((x) => x.game.bumpers).map((x) => x.game.id)),
     stats: {
       games: reports.length,
       sparePct: pct(
@@ -184,4 +197,56 @@ function toughest(reports: GameReport[]) {
     .filter((x) => x.missed >= 2)
     .sort((a, b) => b.missed - a.missed || a.made / a.left - b.made / b.left)
     .slice(0, 5);
+}
+
+export interface RecordEntry {
+  name: string;
+  score: number;
+  date: string;
+  gameIds: string[];
+}
+
+/**
+ * The house records and honor board, across every bowler: high games and
+ * series (all time and this month) and every honor score, newest first.
+ * Games bowled with bumpers don't count. Worked out from the saved balls, so
+ * it's cached for a minute.
+ */
+export async function houseRecords(db: Db, now = new Date()) {
+  const users = (
+    await db.query<{ id: string; name: string }>(
+      `select distinct u.id, u.display_name as name from users u join game_players p on p.user_id = u.id
+         join games g on g.id = p.game_id where g.status = 'complete'`,
+    )
+  ).rows;
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const games: RecordEntry[] = [];
+  const series: RecordEntry[] = [];
+  const honorRoll: (RecordEntry & { id: HonorId })[] = [];
+  for (const u of users) {
+    const h = await honorsAndStats(db, u.id);
+    const scores = (
+      await db.query<{ id: string; score: number; completed_at: Date }>(
+        `select g.id, p.score, g.completed_at from games g join game_players p on p.game_id = g.id
+          where p.user_id = $1 and g.status = 'complete' and p.score is not null and not p.bumpers`,
+        [u.id],
+      )
+    ).rows;
+    for (const g of scores) games.push({ name: u.name, score: g.score, date: g.completed_at.toISOString(), gameIds: [g.id] });
+    for (const s of h.series) if (!s.bumpers) series.push({ name: u.name, score: s.score, date: s.date, gameIds: s.gameIds });
+    for (const x of h.honors)
+      if (HONORS[x.id].kind === 'honor' && !x.gameIds.some((g) => h.bumperGames.has(g)))
+        honorRoll.push({ id: x.id, name: u.name, score: x.score, date: x.date, gameIds: x.gameIds });
+  }
+  const top = (list: RecordEntry[], since?: string) =>
+    list
+      .filter((e) => !since || e.date >= since)
+      .sort((a, b) => b.score - a.score || a.date.localeCompare(b.date))
+      .slice(0, 5);
+  return {
+    month: monthStart.slice(0, 7),
+    highGame: { allTime: top(games), month: top(games, monthStart) },
+    highSeries: { allTime: top(series), month: top(series, monthStart) },
+    honorRoll: honorRoll.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 50),
+  };
 }

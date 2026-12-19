@@ -1,4 +1,7 @@
-import { gameStats, type Match } from '@pinaction/core';
+import { useState } from 'preact/hooks';
+import { gameHonors, gameReport, gameStats, getCenter, getOilPattern, HONORS, type Match } from '@pinaction/core';
+import { settings } from '../settings';
+import { ScoreCardDialog, sheetOf, type ScoreCard } from './scoreCard';
 import { account } from '../net/account';
 
 export function Results({
@@ -12,10 +15,23 @@ export function Results({
   onMenu: () => void;
   againLabel?: string;
 }) {
-  const rows = match.players.map((p) => ({ name: p.setup.name, ...gameStats(p.game) })).sort((a, b) => b.score - a.score);
+  const rows = match.players.map((p, i) => ({ name: p.setup.name, index: i, ...gameStats(p.game) })).sort((a, b) => b.score - a.score);
+  const [card, setCard] = useState<ScoreCard | null>(null);
+  const shareCard = (i: number) => {
+    const p = match.players[i];
+    const honor = gameHonors(gameReport(p.game)).find((h) => h === 'perfect' || h === 'near-perfect' || h === 'eleven-in-a-row');
+    const sheet = sheetOf(p.game);
+    setCard({
+      headline: honor === 'perfect' ? '300 GAME' : honor ? `${sheet.score} · ${HONORS[honor].name.toUpperCase()}` : `${sheet.score} GAME`,
+      name: p.setup.name,
+      details: [new Date().toLocaleDateString(), getCenter(settings.value.centerId).name, getOilPattern(match.patternId).name].join(' · '),
+      sheets: [sheet],
+    });
+  };
   const multi = rows.length > 1;
   return (
     <div class="results-overlay">
+      {card && <ScoreCardDialog card={card} onClose={() => setCard(null)} />}
       <div class="results">
         <h2>{multi ? `${rows[0].name} wins!` : 'Game over'}</h2>
         <table>
@@ -27,6 +43,7 @@ export function Results({
               <th>Spares</th>
               <th>Opens</th>
               <th>Splits made</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -39,6 +56,16 @@ export function Results({
                 <td>{r.opens}</td>
                 <td>
                   {r.splitsConverted}/{r.splits}
+                </td>
+                <td>
+                  <button
+                    class="small"
+                    onClick={() => shareCard(r.index)}
+                    aria-label={`Score card for ${r.name}`}
+                    title="Share a score card"
+                  >
+                    📷
+                  </button>
                 </td>
               </tr>
             ))}

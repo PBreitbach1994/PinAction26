@@ -423,7 +423,7 @@ export async function userStats(db: Db, userId: string) {
  * viewer's device re-rolls each ball from its throw. Any signed-in player
  * may watch any game (replays are for sharing).
  */
-export async function getReplay(db: Db, gameId: string) {
+export async function getReplay(db: Db, gameId: string, me?: string) {
   const { rows } = await db.query<GameRow>(
     `select id, owner_id, pattern_id, lane, pair, career_entry_id, status, created_at, completed_at from games where id = $1`,
     [gameId],
@@ -449,7 +449,8 @@ export async function getReplay(db: Db, gameId: string) {
     pair: game.pair,
     status: game.status,
     createdAt: game.created_at.toISOString(),
-    players: players.map((p) => ({ ...toSetup(p), slot: p.slot, score: p.score })),
+    players: players.map((p) => ({ ...toSetup(p), slot: p.slot, score: p.score, isMe: !!me && p.user_id === me })),
+    completedAt: game.completed_at?.toISOString() ?? null,
     balls: balls.map((b) => ({ seq: b.seq, seat: b.slot, record: b.record, throw: b.throw, analysis: b.analysis })),
   };
 }

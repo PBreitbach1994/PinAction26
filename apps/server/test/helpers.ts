@@ -42,7 +42,7 @@ export const CONFIG_ADMIN = 'boss@example.com';
 export async function createTestApp(
   signInConfigured = true,
   playerList = false,
-  extra: { liveForfeitAfterMs?: number; replayer?: Replayer } = {},
+  extra: { liveForfeitAfterMs?: number; replayer?: Replayer; recordsCacheMs?: number } = {},
 ) {
   const db = await createTestDb();
   const app = buildApp({
