@@ -103,6 +103,10 @@ export class GameController {
   private coach: Coach | null = null;
   private aims: Aim[] = [];
   private bagIndex: number[] = [];
+  /** Each player's last strike stance (aim and ball on a full rack), to go back to after a spare. */
+  private strikeStance: ({ aim: Aim; ball: number } | undefined)[] = [];
+  /** Where the spare coach moved a player's feet (and the ball it switched to), if they haven't moved since. */
+  private spareMove: ({ laydown: number; ball: number | null } | undefined)[] = [];
   private accumulator = 0;
   private resultTimer = 0;
   private fastForward = false;
@@ -429,6 +433,8 @@ export class GameController {
     this.sim.setLaneSurface(session.surface);
     this.aims = session.players.map((p) => ({ ...getStyle(p.styleId).defaultAim }));
     this.bagIndex = session.players.map(() => 0);
+    this.strikeStance = [];
+    this.spareMove = [];
     game.lastShot.value = null;
     game.celebration.value = null;
     this.scene.setTrail(null);
@@ -591,6 +597,9 @@ export class GameController {
 
   private release() {
     const r = this.meter.result()!;
+    const s = this.session;
+    if (s && s.pinsForNextBall().length === 10)
+      this.strikeStance[s.currentIndex] = { aim: { ...game.aim.value }, ball: this.bagIndex[s.currentIndex] ?? 0 };
     const release = releaseQuality(r.releaseError, bowlerFor(this.player).accuracy);
     const params = this.vary(this.throwFor(r.power, release), release);
     this.pendingThrow = { params, release, power: r.power };
@@ -707,14 +716,31 @@ export class GameController {
     const leave = s.pinsForNextBall();
     const plan = leave.length < 10 ? sparePlan(leave, this.player.hand) : null;
     let switched: string | null = null;
+    let backToStrike: string | null = null;
+    const i = s.currentIndex;
     if (plan) {
       const bag = bagFor(this.player);
       const spare = bag.findIndex((b) => getBall(b.ballId).coverstock === 'plastic');
-      if (spare >= 0 && spare !== (this.bagIndex[s.currentIndex] ?? 0)) {
+      if (spare >= 0 && spare !== (this.bagIndex[i] ?? 0)) {
         this.selectBall(spare);
         switched = getBall(bag[spare].ballId).name;
       }
       this.adjustAim({ laydownBoard: plan.laydown });
+      this.spareMove[i] = { laydown: game.aim.value.laydownBoard, ball: switched ? spare : null };
+    } else {
+      // A full rack after the spare coach moved you: back to your strike stance (and strike ball),
+      // unless you have moved your feet yourself since.
+      const moved = this.spareMove[i];
+      const home = this.strikeStance[i];
+      if (moved && home && game.aim.value.laydownBoard === moved.laydown) {
+        if (moved.ball !== null && (this.bagIndex[i] ?? 0) === moved.ball && home.ball !== moved.ball) {
+          this.selectBall(home.ball);
+          backToStrike = getBall(bagFor(this.player)[home.ball].ballId).name;
+        }
+        this.adjustAim({ laydownBoard: home.aim.laydownBoard, targetBoard: home.aim.targetBoard });
+        backToStrike = `Back to your strike stance on board ${home.aim.laydownBoard}${backToStrike ? ` with your ${backToStrike}` : ''}.`;
+      }
+      this.spareMove[i] = undefined;
     }
     const req = { ...coachRequest(0, s.oil, s.topography, s.surface, this.throwFor(0.7, null)), ...(plan ? { pocket: plan.board } : {}) };
     const run = (): Promise<CoachReply> => this.coach!.find(req).then((r) => (r.error === 'retry' ? this.coach!.find(req) : r));
@@ -725,11 +751,13 @@ export class GameController {
       const a = game.aim.value;
       const line = reply.line;
       if (!line) {
-        game.coach.value = reply.error
-          ? 'The coach could not read the lane just now. Try again.'
-          : plan
-            ? `${plan.advice} No line from board ${a.laydownBoard} with this ball: try a straighter (spare) ball.`
-            : `No pocket line from board ${a.laydownBoard} with this ball. Try moving your feet or another ball.`;
+        game.coach.value =
+          (backToStrike ? `${backToStrike} ` : '') +
+          (reply.error
+            ? 'The coach could not read the lane just now. Try again.'
+            : plan
+              ? `${plan.advice} No line from board ${a.laydownBoard} with this ball: try a straighter (spare) ball.`
+              : `No pocket line from board ${a.laydownBoard} with this ball. Try moving your feet or another ball.`);
         return;
       }
       const t = Math.round(line.targetBoard * 2) / 2;
@@ -738,7 +766,7 @@ export class GameController {
         game.coach.value = `${plan.advice} Stand on board ${a.laydownBoard}, aim at board ${t}${switched ? `, with your ${switched}` : ''}.`;
         return;
       }
-      game.coach.value = `Aim at board ${t} with about 70% power. Breakpoint near board ${line.analysis.breakpointBoard.toFixed(0)} at ${line.analysis.breakpointFt.toFixed(0)} ft, entering at ${line.analysis.entryAngleDeg.toFixed(1)}°.`;
+      game.coach.value = `${backToStrike ? `${backToStrike} ` : ''}Aim at board ${t} with about 70% power. Breakpoint near board ${line.analysis.breakpointBoard.toFixed(0)} at ${line.analysis.breakpointFt.toFixed(0)} ft, entering at ${line.analysis.entryAngleDeg.toFixed(1)}°.`;
     });
   }
 }

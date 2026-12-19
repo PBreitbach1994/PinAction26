@@ -254,8 +254,18 @@ test('the spare coach: at a leave it gives the key pin, stance and target', asyn
   }
   const spare = page.getByRole('button', { name: /Spare line/ });
   test.skip((await spare.count()) === 0, 'six strikes in a row: no leave to coach');
+  const strikeStance = await page.locator('.aim-row').first().locator('.aim-value').textContent();
   await spare.click();
   await expect(page.locator('.coach-tip')).toContainText(/(Single pin|Hit the \d+ pin|Split)/, { timeout: SLOW ? 120_000 : 30_000 });
   await expect(page.locator('.coach-tip')).toContainText(/Stand on board \d+, aim at board/);
+  const spareStance = await page.locator('.aim-row').first().locator('.aim-value').textContent();
+  // Bowl the spare; on the next frame's full rack, the coach puts you back where you stood for strikes.
+  await bowl(page);
+  await expect(page.locator('button.bowl')).toHaveText('Bowl', { timeout: SLOW ? 150_000 : 45_000 });
+  if ((await page.getByRole('button', { name: /Find my line/ }).count()) > 0 && spareStance !== strikeStance) {
+    await page.getByRole('button', { name: /Find my line/ }).click();
+    await expect(page.locator('.coach-tip')).toContainText(/Back to your strike stance on board/, { timeout: SLOW ? 120_000 : 30_000 });
+    await expect(page.locator('.aim-row').first().locator('.aim-value')).toHaveText(strikeStance!);
+  }
   expect(errors).toEqual([]);
 });
