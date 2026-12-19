@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { account } from '../net/account';
 import { api } from '../net/api';
+import { liveRoom } from '../net/live';
 import { loadLocalGame } from '../net/localGame';
 import { AccountBar } from './AccountBar';
 import { navigate } from './nav';
@@ -31,7 +32,7 @@ export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: 
       <div class="menu-buttons">
         {onRejoin && (
           <button class="primary big" onClick={onRejoin}>
-            Rejoin live game
+            {liveRoom.value?.watching ? 'Back to watching' : 'Rejoin live game'}
           </button>
         )}
         {!locked && saved && (

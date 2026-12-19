@@ -53,7 +53,7 @@ export interface Duel {
   iChallenged: boolean;
   opponent: string;
   me: { gameId: string | null; finished: boolean; score: number | null };
-  them: { started: boolean; finished: boolean; score: number | null };
+  them: { started: boolean; finished: boolean; score: number | null; gameId?: string | null };
   result: 'won' | 'lost' | 'tied' | null;
 }
 
@@ -77,11 +77,11 @@ export interface LeagueDetail extends Omit<LeagueSummary, 'members' | 'joined'> 
   inThisWeek: boolean;
   finished: boolean;
   champion: string | null;
-  history: { week: number; pairs: { a: string; b: string | null; pointsA: number; pointsB: number }[] }[];
+  history: { week: number; pairs: LeaguePair[] }[];
   myHandicap: number | null;
   myGamesThisWeek: number[];
   myGameInProgress: string | null;
-  thisWeek: { week: number; pairs: { a: string; b: string | null; pointsA: number; pointsB: number }[] } | null;
+  thisWeek: { week: number; pairs: LeaguePair[] } | null;
   standings: {
     isYou: boolean;
     name: string;
@@ -111,7 +111,29 @@ export interface TournamentSummary {
   joined: boolean;
   champion: string | null;
 }
+export interface LeaguePair {
+  a: string;
+  b: string | null;
+  pointsA: number;
+  pointsB: number;
+  /** Each side's finished games this week (to watch). */
+  gamesA?: { id: string; score: number }[];
+  gamesB?: { id: string; score: number }[];
+}
+
+/** A live game in progress that anyone can watch. */
+export interface WatchableRoom {
+  code: string;
+  patternId: string;
+  lane: number;
+  bowlers: { name: string; score: number }[];
+  frame: number;
+  watchers: number;
+}
+
 export interface BracketMatch {
+  game1?: string | null;
+  game2?: string | null;
   id: string;
   player1: string | null;
   player2: string | null;
@@ -290,6 +312,7 @@ export const api = {
   game: (id: string) => request<{ game: GameDetail }>('GET', `/api/games/${id}`).then((r) => r.game),
   createGame: (body: NewGame) => request<{ id: string }>('POST', '/api/games', body).then((r) => r.id),
   /** The reply's `record` is the ball as saved: the server's own replay of the throw. */
+  liveRooms: () => request<{ rooms: WatchableRoom[] }>('GET', '/api/live/rooms').then((r) => r.rooms),
   replay: (id: string) => request<{ replay: Replay }>('GET', `/api/games/${id}/replay`).then((r) => r.replay),
   addRoll: (id: string, body: RollBody) =>
     request<{ duplicate: boolean; complete: boolean; verified: boolean; corrected: boolean; record: ShotRecord }>(

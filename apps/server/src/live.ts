@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { getOilPattern, Match, type PlayerSetup, type ShotRecord } from '@pinaction/core';
+import { currentFrameIndex, getOilPattern, Match, totalScore, type PlayerSetup, type ShotRecord } from '@pinaction/core';
 import { z } from 'zod';
 import { transaction, type Pool } from './db';
 import { addRollTrusted } from './repo';
@@ -21,6 +21,8 @@ import { analysisSchema, ballId, hand, patternId, releaseSchema, shotRecordSchem
  */
 
 export const MAX_SEATS = 4;
+/** People watching one room (not bowling). */
+export const MAX_WATCHERS = 30;
 
 /** Anything that can receive messages (a WebSocket, or a fake in tests). */
 export interface Peer {
@@ -53,6 +55,8 @@ interface Room {
   pair: boolean;
   status: 'lobby' | 'playing' | 'over';
   seats: Seat[];
+  /** People watching, who see every ball but can't bowl. */
+  watchers: Set<Peer>;
   match: Match | null;
   gameId: string | null;
   shots: Shot[];
@@ -84,6 +88,7 @@ export const clientMessage = z.discriminatedUnion('t', [
       analysis: analysisSchema,
     })
     .strict(),
+  z.object({ t: z.literal('watch'), code: z.string().trim().toUpperCase().length(5) }).strict(),
   z.object({ t: z.literal('leave') }).strict(),
 ]);
 export type ClientMessage = z.infer<typeof clientMessage>;
@@ -112,14 +117,17 @@ export class LiveRooms {
 
   private broadcast(room: Room, msg: unknown) {
     for (const s of room.seats) for (const p of s.peers) this.send(p, msg);
+    for (const p of room.watchers) this.send(p, msg);
   }
 
-  /** The room as each bowler sees it. */
-  private snapshot(room: Room, forUser: string) {
+  /** The room as each bowler (or, with no user, a watcher) sees it. */
+  private snapshot(room: Room, forUser: string | null) {
     return {
       t: 'room',
       room: {
         code: room.code,
+        watching: forUser === null,
+        watchers: room.watchers.size,
         status: room.status,
         patternId: room.patternId,
         lane: room.lane,
@@ -130,7 +138,7 @@ export class LiveRooms {
           ...s.setup,
           connected: s.peers.size > 0,
           isHost: i === 0,
-          isYou: s.userId === forUser,
+          isYou: forUser !== null && s.userId === forUser,
         })),
         current: room.match && !room.match.isOver ? room.match.current : null,
         seq: room.shots.length,
@@ -140,6 +148,24 @@ export class LiveRooms {
 
   private publish(room: Room) {
     for (const s of room.seats) for (const p of s.peers) this.send(p, this.snapshot(room, s.userId));
+    if (room.watchers.size) {
+      const view = this.snapshot(room, null);
+      for (const p of room.watchers) this.send(p, view);
+    }
+  }
+
+  /** Games in progress that anyone signed in can watch. */
+  list() {
+    return [...this.rooms.values()]
+      .filter((r) => r.status === 'playing' && r.match)
+      .map((r) => ({
+        code: r.code,
+        patternId: r.patternId,
+        lane: r.lane,
+        bowlers: r.seats.map((s, i) => ({ name: s.name, score: totalScore(r.match!.players[i].game) })),
+        frame: Math.min(10, currentFrameIndex(r.match!.currentPlayer.game) + 1),
+        watchers: r.watchers.size,
+      }));
   }
 
   private newCode(): string {
@@ -170,6 +196,7 @@ export class LiveRooms {
         pair: msg.pair,
         status: 'lobby',
         seats: [{ userId: user.id, name: user.name.slice(0, 16), setup: msg.setup, peers: new Set([peer]) }],
+        watchers: new Set(),
         match: null,
         gameId: null,
         shots: [],
@@ -178,6 +205,18 @@ export class LiveRooms {
       };
       this.rooms.set(r.code, r);
       this.peerRoom.set(peer, r.code);
+      return this.publish(r);
+    }
+
+    if (msg.t === 'watch') {
+      const r = this.rooms.get(msg.code);
+      if (!r) return this.error(peer, 'No room with that code');
+      if (room) return this.error(peer, 'Leave your room first');
+      if (r.status === 'lobby') return this.error(peer, "That game hasn't started yet");
+      if (r.watchers.size >= MAX_WATCHERS) return this.error(peer, 'Too many people are watching that game');
+      r.watchers.add(peer);
+      this.peerRoom.set(peer, r.code);
+      this.send(peer, { t: 'history', shots: r.shots });
       return this.publish(r);
     }
 
@@ -203,6 +242,12 @@ export class LiveRooms {
     }
 
     if (!room) return this.error(peer, 'Join a room first');
+    if (room.watchers.has(peer)) {
+      if (msg.t !== 'leave') return this.error(peer, "You're watching this game");
+      this.peerRoom.delete(peer);
+      room.watchers.delete(peer);
+      return this.publish(room);
+    }
     const seatIndex = room.seats.findIndex((s) => s.userId === user.id);
 
     if (msg.t === 'leave') return this.leave(peer, room, seatIndex);
@@ -321,6 +366,10 @@ export class LiveRooms {
     const code = this.peerRoom.get(peer);
     const room = code ? this.rooms.get(code) : undefined;
     if (!room) return;
+    if (room.watchers.delete(peer)) {
+      this.peerRoom.delete(peer);
+      return this.publish(room);
+    }
     this.leave(
       peer,
       room,

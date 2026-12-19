@@ -446,6 +446,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // --- Live rooms (WebSocket) ---
   const live = new LiveRooms(opts.pool, { forfeitAfterMs: opts.liveForfeitAfterMs, replayer });
   app.addHook('onClose', async () => live.close());
+  app.get('/api/live/rooms', async (req) => {
+    await requireUser(req);
+    return { rooms: live.list() };
+  });
   void app.register(websocket, { options: { maxPayload: 64 * 1024 } });
   void app.register(async (scoped) => {
     scoped.get('/api/live', { websocket: true }, async (socket, req) => {

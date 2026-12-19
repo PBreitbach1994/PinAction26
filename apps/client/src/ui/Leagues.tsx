@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { getOilPattern, OIL_PATTERNS } from '@pinaction/core';
 import { api, type BracketMatch, type LeagueDetail, type LeagueSummary, type TournamentDetail, type TournamentSummary } from '../net/api';
 import { settings } from '../settings';
+import { WatchButton } from './watch';
 
 /** What App needs to start (or continue) a server game: a way to get its id, and where to go after. */
 export type BowlRequest = { getGameId: () => Promise<string>; backLabel: string };
@@ -249,6 +250,8 @@ function LeagueView({
                 ) : (
                   <>{p.a} has a bye (bowls against their average)</>
                 )}
+                <PlayedGames name={p.a} games={p.gamesA} />
+                {p.b && <PlayedGames name={p.b} games={p.gamesB} />}
               </li>
             ))}
           </ul>
@@ -536,20 +539,36 @@ function TournamentView({
   );
 }
 
+/** A bowler's finished games in a league week, each with a watch button. */
+function PlayedGames({ name, games }: { name: string; games?: { id: string; score: number }[] }) {
+  if (!games?.length) return null;
+  return (
+    <div class="played-games small muted">
+      {name}:{' '}
+      {games.map((g, i) => (
+        <span key={g.id}>
+          {g.score} <WatchButton gameId={g.id} label={`Watch ${name}'s game ${i + 1}`} />{' '}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function MatchCard({ m, handicap, onWalkover }: { m: BracketMatch; handicap: boolean; onWalkover?: (side: 1 | 2) => void }) {
-  const line = (name: string | null, score: number | null, hdcp: number) => (
+  const line = (name: string | null, score: number | null, hdcp: number, gameId?: string | null) => (
     <div class={`bracket-line ${m.winner && m.winner === name ? 'won' : ''}`}>
       <span class="bracket-name">{name ?? (m.bye ? 'bye' : 'TBD')}</span>
       <span>
         {score ?? ''}
         {handicap && score != null && hdcp ? <small> +{hdcp}</small> : null}
+        <WatchButton gameId={gameId} label={`Watch ${name}'s game`} />
       </span>
     </div>
   );
   return (
     <div class={`bracket-match ${m.isMine ? 'mine' : ''}`}>
-      {line(m.player1, m.score1, m.handicap1)}
-      {line(m.player2, m.score2, m.handicap2)}
+      {line(m.player1, m.score1, m.handicap1, m.game1)}
+      {line(m.player2, m.score2, m.handicap2, m.game2)}
       {onWalkover && (
         <div class="walkover">
           Walkover:

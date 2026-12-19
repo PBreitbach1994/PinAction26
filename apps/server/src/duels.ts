@@ -87,7 +87,8 @@ export async function listDuels(db: Db, me: string) {
       iChallenged: d.challenger_id === me,
       opponent: d.challenger_id === me ? d.opponent_name : d.challenger_name,
       me: { gameId: mine?.id ?? null, finished: iFinished, score: myScore },
-      them: { started: !!theirs, finished: theyFinished, score: theirScore },
+      // Their game can be watched once both have finished (no peeking before you bowl).
+      them: { started: !!theirs, finished: theyFinished, score: theirScore, gameId: theirScore != null ? theirs!.id : null },
       result:
         d.status === 'complete' && myScore != null && theirScore != null
           ? myScore > theirScore

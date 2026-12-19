@@ -294,8 +294,8 @@ export async function tournamentDetail(db: Db, me: string, id: string, admin = f
   const matches = (await db.query<MatchRow>(`select * from tournament_matches where tournament_id = $1 order by round, position`, [id]))
     .rows;
   const games = (
-    await db.query<{ match: string; owner_id: string; status: string; score: number | null }>(
-      `select g.tournament_match_id as match, g.owner_id, g.status, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+    await db.query<{ id: string; match: string; owner_id: string; status: string; score: number | null }>(
+      `select g.id, g.tournament_match_id as match, g.owner_id, g.status, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
         join tournament_matches m on m.id = g.tournament_match_id where m.tournament_id = $1 and g.status <> 'abandoned'`,
       [id],
     )
@@ -308,6 +308,10 @@ export async function tournamentDetail(db: Db, me: string, id: string, admin = f
   const scoreOf = (match: string, user: string | null) => {
     const g = games.find((x) => x.match === match && x.owner_id === user);
     return g?.status === 'complete' ? g.score : null;
+  };
+  const gameOf = (match: string, user: string | null) => {
+    const g = games.find((x) => x.match === match && x.owner_id === user);
+    return g?.status === 'complete' ? g.id : null;
   };
   return {
     id: t.id,
@@ -330,6 +334,9 @@ export async function tournamentDetail(db: Db, me: string, id: string, admin = f
           player2: name(m.player2),
           score1: scoreOf(m.id, m.player1),
           score2: scoreOf(m.id, m.player2),
+          /** Finished games, to watch. */
+          game1: gameOf(m.id, m.player1),
+          game2: gameOf(m.id, m.player2),
           handicap1: hdcpOf(m.player1),
           handicap2: hdcpOf(m.player2),
           winner: name(m.winner),

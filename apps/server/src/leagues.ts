@@ -139,6 +139,10 @@ export async function leagueDetail(db: Db, me: string, id: string) {
   );
   const current = weekOf(l);
   const lastWeek = Math.min(current, l.weeks);
+  const gamesIn = (user: string, week: number) =>
+    games
+      .filter((g) => g.owner_id === user && g.league_week === week && g.status === 'complete')
+      .map((g) => ({ id: g.id, score: g.score! }));
   const scoresIn = (user: string, week: number) =>
     games.filter((g) => g.owner_id === user && g.league_week === week && g.status === 'complete').map((g) => g.score!);
   const averageBefore = (user: string, week: number) => {
@@ -149,7 +153,11 @@ export async function leagueDetail(db: Db, me: string, id: string) {
   const table = new Map(
     members.map((m) => [m.user_id, { name: m.name, points: 0, pinsWithHandicap: 0, games: [] as number[], highGame: 0, highSeries: 0 }]),
   );
-  const weeks: { week: number; pairs: { a: string; b: string | null; pointsA: number; pointsB: number }[] }[] = [];
+  type Played = { id: string; score: number }[];
+  const weeks: {
+    week: number;
+    pairs: { a: string; b: string | null; pointsA: number; pointsB: number; gamesA: Played; gamesB: Played }[];
+  }[] = [];
   for (let w = 1; w <= lastWeek; w++) {
     const entry = (user: string): WeekEntry => {
       const avg = averageBefore(user, w);
@@ -174,7 +182,15 @@ export async function leagueDetail(db: Db, me: string, id: string) {
             e.games.reduce((x, y) => x + y, 0),
           );
       }
-      return { a: table.get(a)!.name, b: b ? table.get(b)!.name : null, pointsA: pa, pointsB: pb };
+      return {
+        a: table.get(a)!.name,
+        b: b ? table.get(b)!.name : null,
+        pointsA: pa,
+        pointsB: pb,
+        // Finished games, to watch.
+        gamesA: gamesIn(a, w),
+        gamesB: b ? gamesIn(b, w) : [],
+      };
     });
     weeks.push({ week: w, pairs });
   }

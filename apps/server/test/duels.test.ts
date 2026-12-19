@@ -40,7 +40,12 @@ describe('duels', () => {
     await bowl('fay@example.com', fayGame, Array(20).fill(NINE));
     // Eve hasn't bowled: she can see Fay has finished but not the score.
     let eveView = (await api('GET', '/api/duels', 'eve@example.com')).json().duels[0];
-    expect(eveView).toMatchObject({ opponent: 'Fay', iChallenged: true, them: { finished: true, score: null }, result: null });
+    expect(eveView).toMatchObject({
+      opponent: 'Fay',
+      iChallenged: true,
+      them: { finished: true, score: null, gameId: null },
+      result: null,
+    });
 
     // Eve bowls 300 and wins.
     const eveGame = (await api('POST', `/api/duels/${duelId}/game`, 'eve@example.com', setup)).json().id;
@@ -48,6 +53,8 @@ describe('duels', () => {
     await bowl('eve@example.com', eveGame, Array(12).fill(STRIKE));
     eveView = (await api('GET', '/api/duels', 'eve@example.com')).json().duels[0];
     expect(eveView).toMatchObject({ status: 'complete', me: { score: 300 }, them: { score: 90 }, result: 'won' });
+    // Now both have bowled, Fay's game can be watched.
+    expect(eveView.them.gameId).toMatch(/^[0-9a-f-]{36}$/);
     const fayView = (await api('GET', '/api/duels', 'fay@example.com')).json().duels[0];
     expect(fayView).toMatchObject({ result: 'lost', iChallenged: false });
     // Done: no more games.

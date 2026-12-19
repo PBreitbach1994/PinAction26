@@ -19,6 +19,10 @@ export interface LiveSeat {
 
 export interface LiveRoom {
   code: string;
+  /** I'm watching, not bowling. */
+  watching?: boolean;
+  /** How many people are watching. */
+  watchers?: number;
   status: 'lobby' | 'playing' | 'over';
   patternId: string;
   lane: number;
@@ -60,7 +64,7 @@ class LiveClient {
   private listeners: Listener = {};
   private pending: unknown[] = [];
   /** To rejoin after a dropped connection. */
-  private rejoin: { code: string; setup: Setup } | null = null;
+  private rejoin: { code: string; setup: Setup } | { code: string; watch: true } | null = null;
   private retry = 0;
   private closing = false;
 
@@ -82,7 +86,8 @@ class LiveClient {
     ws.onopen = () => {
       liveStatus.value = 'open';
       this.retry = 0;
-      if (this.rejoin) ws.send(JSON.stringify({ t: 'join', ...this.rejoin }));
+      if (this.rejoin)
+        ws.send(JSON.stringify('watch' in this.rejoin ? { t: 'watch', code: this.rejoin.code } : { t: 'join', ...this.rejoin }));
       for (const m of this.pending.splice(0)) ws.send(JSON.stringify(m));
     };
     ws.onmessage = (e) => this.receive(JSON.parse(String(e.data)));
@@ -127,6 +132,13 @@ class LiveClient {
   join(code: string, setup: Setup) {
     this.rejoin = { code: code.trim().toUpperCase(), setup };
     this.send({ t: 'join', code: code.trim().toUpperCase(), setup });
+  }
+
+  /** Watch a game in progress (see every ball; can't bowl). */
+  watch(code: string) {
+    const c = code.trim().toUpperCase();
+    this.rejoin = { code: c, watch: true };
+    this.send({ t: 'watch', code: c });
   }
 
   start() {

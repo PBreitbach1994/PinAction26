@@ -19,6 +19,7 @@ import { Hud } from './Hud';
 import { Menu } from './Menu';
 import { navigate, screen, type Screen as NavScreen } from './nav';
 import { SettingsScreen } from './SettingsScreen';
+import { watchGame } from './watch';
 import { pairOf, Setup } from './Setup';
 
 /** What the results screen's main button does: repeat the last game or challenge, or go back to the career. */
@@ -153,6 +154,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
     again.label = 'Back';
     navigate('game');
   };
+  watchGame.open = (id) => void watchReplay(id);
   // A shared replay link: #replay=<game id>, once signed in.
   useEffect(() => {
     const m = /^#replay=([0-9a-f-]{36})$/.exec(location.hash);

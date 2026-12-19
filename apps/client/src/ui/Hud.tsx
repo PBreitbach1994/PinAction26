@@ -1,3 +1,4 @@
+import { liveRoom } from '../net/live';
 import { game, type GameController } from '../game/controller';
 import { LiveSession } from '../game/session';
 import { settings, updateSettings } from '../settings';
@@ -30,6 +31,8 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
   if (!session) return null;
   const match = ctl.match;
   const replay = session instanceof LiveSession && session.replay;
+  const watching = session instanceof LiveSession && !session.replay && session.mySeat < 0;
+  const watchers = session instanceof LiveSession && !session.replay ? (liveRoom.value?.watchers ?? 0) : 0;
   const phase = game.phase.value;
   const s = settings.value;
   return (
@@ -37,7 +40,12 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
       <div class="hud-top">
         {match ? <Scoreboard match={match} /> : <ChallengeBoard />}
         <div class="hud-buttons">
-          <SaveChip show={!!match} />
+          <SaveChip show={!!match && !watching && !replay} />
+          {watchers > 0 && (
+            <span class="watchers-chip" title="People watching this game">
+              👀 {watchers}
+            </span>
+          )}
           <button onClick={() => updateSettings({ sound: !s.sound })} aria-label={s.sound ? 'Mute' : 'Unmute'} title="Sound (M)">
             {s.sound ? '🔊' : '🔇'}
           </button>
@@ -80,9 +88,13 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
               ? phase === 'waiting' && ctl.replayFinished
                 ? 'End of the replay (the game was still in progress).'
                 : 'Replay: press to fast-forward'
-              : phase === 'waiting'
-                ? `Waiting for ${session.players[session.currentIndex]?.name ?? 'the next bowler'}…`
-                : PROMPTS[phase]}
+              : watching
+                ? phase === 'rolling'
+                  ? `Watching ${session.players[session.currentIndex]?.name ?? ''}: press to fast-forward`
+                  : `Watching: ${session.players[session.currentIndex]?.name ?? 'the next bowler'} is up`
+                : phase === 'waiting'
+                  ? `Waiting for ${session.players[session.currentIndex]?.name ?? 'the next bowler'}…`
+                  : PROMPTS[phase]}
           </div>
         </div>
       )}

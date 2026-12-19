@@ -258,4 +258,54 @@ describe('live rooms', () => {
     late.send({ t: 'nonsense' });
     expect((await late.next((m) => m.t === 'error')).message).toMatch(/Invalid/);
   });
+
+  it('anyone signed in can watch a game in progress: they get the history and every ball, but cannot bowl', async () => {
+    const ann = await connect('wann@example.com');
+    ann.send({ t: 'create', patternId: 'house-40', lane: 5, setup });
+    const code = (await room(ann)).room.code;
+    const fan = await connect('fan@example.com');
+    // Not before it starts.
+    fan.send({ t: 'watch', code });
+    expect((await fan.next((m) => m.t === 'error')).message).toMatch(/hasn't started/);
+    const bob = await connect('wbob@example.com');
+    bob.send({ t: 'join', code, setup });
+    await room(bob);
+    ann.send({ t: 'start' });
+    await ann.next((m) => m.t === 'room' && (m.room as { status: string }).status === 'playing');
+    ann.send(shot(0));
+    await bob.next((m) => m.t === 'shot');
+
+    // Listed, with the bowlers' scores so far.
+    const listed = (await app.inject({ method: 'GET', url: '/api/live/rooms', headers: { 'x-test-user': 'fan@example.com' } })).json();
+    const entry = listed.rooms.find((r: { code: string }) => r.code === code);
+    expect(entry).toMatchObject({ lane: 5, frame: 1, watchers: 0 });
+    expect(entry.bowlers.map((b: { name: string }) => b.name)).toHaveLength(2);
+    expect((await app.inject({ method: 'GET', url: '/api/live/rooms' })).statusCode).toBe(401);
+
+    fan.send({ t: 'watch', code: code.toLowerCase() });
+    expect(((await fan.next((m) => m.t === 'history')).shots as unknown[]).length).toBe(1);
+    const view = await fan.next((m) => m.t === 'room');
+    expect(view.room).toMatchObject({ watching: true, watchers: 1, seq: 1, current: 1 });
+    expect((view.room as { seats: { isYou: boolean }[] }).seats.every((s) => !s.isYou)).toBe(true);
+    // The bowlers see that someone is watching.
+    await bob.next((m) => m.t === 'room' && (m.room as { watchers: number }).watchers === 1);
+
+    // A watcher can't bowl, even if it's "nobody's" turn from their side.
+    fan.send(shot(1));
+    expect((await fan.next((m) => m.t === 'error')).message).toMatch(/watching/);
+    // They see the next ball.
+    bob.send(shot(1));
+    expect((await fan.next((m) => m.t === 'shot')).shot).toMatchObject({ seq: 1, seat: 1 });
+
+    // Leaving (or dropping) stops it.
+    fan.send({ t: 'leave' });
+    await ann.next(
+      (m) => m.t === 'room' && (m.room as { watchers: number; seq: number }).watchers === 0 && (m.room as { seq: number }).seq === 2,
+    );
+    const fan2 = await connect('fan2@example.com');
+    fan2.send({ t: 'watch', code });
+    await fan2.next((m) => m.t === 'history');
+    fan2.ws.terminate();
+    await ann.next((m) => m.t === 'room' && (m.room as { watchers: number }).watchers === 0);
+  });
 });

@@ -39,6 +39,50 @@ test('two bowlers play a live game from their own devices', async ({ page, brows
   }).toPass({ timeout: SLOW ? 150_000 : 45_000 });
 });
 
+test('anyone can watch a live game in progress: they see the balls but cannot bowl', async ({ page, browser }) => {
+  test.slow(); // three browsers
+  await openGame(page);
+  await page.getByRole('button', { name: /Online/ }).click();
+  await page.getByRole('button', { name: 'Create room' }).click();
+  await expect(page.locator('.room-code')).toHaveText(/^[A-Z2-9]{5}$/, { timeout: 15_000 });
+  const code = (await page.locator('.room-code').textContent())!.trim();
+  const guest = await bowler(browser, 'guest');
+  await guest.getByRole('button', { name: /Online/ }).click();
+  await guest.getByLabel('Room code').fill(code);
+  await guest.getByRole('button', { name: 'Join' }).click();
+  await expect(page.locator('.lobby .member')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Start game' }).click();
+  await expect(page.locator('button.bowl')).toHaveText('Bowl', { timeout: 20_000 });
+
+  // A third person finds it in the list and watches.
+  const fan = await bowler(browser, 'fan');
+  await fan.getByRole('button', { name: /Online/ }).click();
+  const row = fan.locator('.watch-list li').filter({ hasText: `Room ${code}` });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.getByRole('button', { name: 'Watch' }).click();
+  await expect(fan.locator('.prompt')).toContainText('Watching', { timeout: 20_000 });
+  await expect(fan.locator('button.bowl')).toHaveCount(0);
+  await expect(fan.locator('.score-row')).toHaveCount(2);
+  // The bowlers see someone is watching.
+  await expect(page.locator('.watchers-chip')).toHaveText(/1/, { timeout: 15_000 });
+
+  await bowl(page);
+  const hostFrame = fan.locator('.score-row').first().locator('.frame').first().locator('.ball');
+  await expect(async () => {
+    const t = ((await hostFrame.nth(0).textContent()) || '') + ((await hostFrame.nth(1).textContent()) || '');
+    expect(t).toMatch(/^(X|-|[1-9])/);
+  }).toPass({ timeout: SLOW ? 150_000 : 45_000 });
+  // Still can't bowl, whoever is up.
+  await expect(fan.locator('button.bowl')).toHaveCount(0);
+
+  // Stop watching from the menu.
+  await fan.locator('button[title="Quit to menu"]').click();
+  await expect(fan.getByRole('button', { name: 'Back to watching' })).toBeVisible();
+  await fan.getByRole('button', { name: /Online/ }).click();
+  await fan.getByRole('button', { name: 'Stop watching' }).click();
+  await expect(page.locator('.watchers-chip')).toHaveCount(0, { timeout: 15_000 });
+});
+
 test('a duel: challenge someone and bowl your game', async ({ page, browser }) => {
   const rival = await bowler(browser, 'rival');
   await rival.goto('/'); // make sure the rival has signed in once (so they can be challenged)

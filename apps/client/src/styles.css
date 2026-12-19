@@ -1576,3 +1576,23 @@ canvas.test-drive-lane {
   background: var(--panel);
   border: 1px solid var(--cyan);
 }
+
+/* Watching live games */
+.watch-btn {
+  padding: 0 0.45em;
+  line-height: 1.5;
+  margin-left: 0.25em;
+}
+.watchers-chip {
+  align-self: center;
+  font-size: 0.85rem;
+  padding: 0.15em 0.5em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.played-games {
+  margin-left: 0.5em;
+}
+.watch-list li {
+  gap: 0.75em;
+}

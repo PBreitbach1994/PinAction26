@@ -130,6 +130,7 @@ describe('tournaments', () => {
     await bowl('eli@example.com', eg, game90);
     tt = (await api('GET', `/api/tournaments/${id}`, 'dot@example.com')).json().tournament;
     expect(tt.rounds[0].matches[1]).toMatchObject({ winner: 'Dot', score1: 300, score2: 90 });
+    expect(tt.rounds[0].matches[1].game1).toEqual(expect.any(String));
     const final = tt.rounds[1].matches[0];
     expect(final).toMatchObject({ player1: 'Cal', player2: 'Dot' });
 
@@ -223,6 +224,9 @@ describe('running a league', () => {
     expect(l.history.map((w: { week: number }) => w.week)).toEqual([2, 1]);
     const p = l.history[1].pairs[0];
     expect({ [p.a]: p.pointsA, [p.b]: p.pointsB }).toEqual({ Ann: 2, Ben: 0 });
+    // Each side's finished games, to watch.
+    expect(p.gamesA.length + p.gamesB.length).toBeGreaterThan(0);
+    for (const g of [...p.gamesA, ...p.gamesB]) expect(g).toMatchObject({ id: expect.any(String), score: expect.any(Number) });
   });
 });
 

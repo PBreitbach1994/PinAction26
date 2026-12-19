@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { getOilPattern, OIL_PATTERNS } from '@pinaction/core';
 import { account } from '../net/account';
-import { api, type Duel } from '../net/api';
+import { api, type Duel, type WatchableRoom } from '../net/api';
+import { WatchButton } from './watch';
 import { live, liveError, liveRoom, liveStatus } from '../net/live';
 import { settings } from '../settings';
 import { navigate } from './nav';
@@ -119,6 +120,7 @@ function Live() {
         </div>
         {liveStatus.value === 'connecting' && <p class="muted">Connecting…</p>}
         {error && <p class="error">{error}</p>}
+        <WatchList />
       </section>
     );
 
@@ -129,7 +131,8 @@ function Live() {
         {room.code}
       </div>
       <p class="muted">
-        Share this code. {getOilPattern(room.patternId).name} on lane {room.lane}.
+        {room.watching ? "You're watching this game." : 'Share this code.'} {getOilPattern(room.patternId).name} on lane {room.lane}.
+        {!!room.watchers && ` ${room.watchers} watching.`}
       </p>
       <ul class="game-list">
         {room.seats.map((s, i) => (
@@ -151,7 +154,7 @@ function Live() {
         )}
         {!me?.isHost && room.status === 'lobby' && <p class="muted">Waiting for the host to start…</p>}
         <button class="danger" onClick={() => live.leave()}>
-          Leave room
+          {room.watching ? 'Stop watching' : 'Leave room'}
         </button>
       </div>
     </section>
@@ -236,13 +239,17 @@ function Duels({ onBowl }: { onBowl: (d: Duel) => void }) {
             </div>
             <p class="small">
               You: {d.me.finished ? d.me.score : d.me.gameId ? 'in progress' : 'not bowled'} · {d.opponent}:{' '}
-              {d.them.score != null
-                ? d.them.score
-                : d.them.finished
-                  ? 'bowled (bowl yours to see)'
-                  : d.them.started
-                    ? 'in progress'
-                    : 'not bowled'}
+              {d.them.score != null ? (
+                <>
+                  {d.them.score} <WatchButton gameId={d.them.gameId} label={`Watch ${d.opponent}'s game`} />
+                </>
+              ) : d.them.finished ? (
+                'bowled (bowl yours to see)'
+              ) : d.them.started ? (
+                'in progress'
+              ) : (
+                'not bowled'
+              )}
             </p>
             {d.status === 'open' && !d.me.finished && (
               <div class="challenge-actions">
@@ -294,5 +301,53 @@ function BowlerChoice() {
         {!hasCareer && c !== undefined && ' (start a career to bowl online with your arsenal)'}
       </p>
     </section>
+  );
+}
+
+/** Live games in progress that anyone can watch. */
+function WatchList() {
+  const [rooms, setRooms] = useState<WatchableRoom[] | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    const load = () =>
+      api.liveRooms().then(
+        (r) => !stopped && setRooms(r),
+        () => !stopped && setRooms([]),
+      );
+    void load();
+    const timer = setInterval(() => void load(), 5000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, []);
+  return (
+    <>
+      <h3>Watch a game</h3>
+      {rooms === null ? (
+        <p class="muted">Loading…</p>
+      ) : rooms.length === 0 ? (
+        <p class="muted">Nobody is bowling a live game right now.</p>
+      ) : (
+        <ul class="game-list watch-list">
+          {rooms.map((r) => (
+            <li class="member" key={r.code}>
+              <span>
+                {r.bowlers.map((b) => `${b.name} ${b.score}`).join(' · ')}
+                <br />
+                <span class="muted small">
+                  Room {r.code} · frame {r.frame} · {getOilPattern(r.patternId).name}
+                  {r.lane ? ` · lane ${r.lane}` : ''}
+                  {r.watchers ? ` · ${r.watchers} watching` : ''}
+                </span>
+              </span>
+              <button class="primary" onClick={() => live.watch(r.code)}>
+                Watch
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
