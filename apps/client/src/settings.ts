@@ -18,6 +18,8 @@ export interface Settings {
   lane: number;
   /** The bowling center (how the place looks; see CENTERS). */
   centerId: string;
+  /** Bowl on a pair of lanes, alternating each frame. */
+  pair: boolean;
   /** Who you bowl as online: your career bowler and arsenal, or your bowler from Play. */
   onlineBowler: 'career' | 'play';
   players: SetupPlayer[];
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   patternId: 'house-40',
   lane: 0,
   centerId: 'neon-nights',
+  pair: false,
   onlineBowler: 'career',
   players: [{ name: 'Player 1', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false, isMe: true }],
 };

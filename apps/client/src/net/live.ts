@@ -22,6 +22,8 @@ export interface LiveRoom {
   status: 'lobby' | 'playing' | 'over';
   patternId: string;
   lane: number;
+  /** Alternate between `lane` and `lane + 1` each frame. */
+  pair?: boolean;
   gameId: string | null;
   seats: LiveSeat[];
   current: number | null;
@@ -117,9 +119,9 @@ class LiveClient {
     }
   }
 
-  create(patternId: string, lane: number, setup: Setup) {
+  create(patternId: string, lane: number, setup: Setup, pair = false) {
     this.rejoin = { code: '', setup };
-    this.send({ t: 'create', patternId, lane, setup });
+    this.send({ t: 'create', patternId, lane, pair, setup });
   }
 
   join(code: string, setup: Setup) {

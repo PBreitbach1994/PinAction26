@@ -240,3 +240,41 @@ describe('ball wear', () => {
     expect(c.arsenal.find((b: { id: string }) => b.id === ball.id)).toMatchObject({ gamesOnCover: 0, grit: 1000, wornGrit: 1000 });
   });
 });
+
+describe('lane pairs', () => {
+  it('a pair game alternates lanes each frame, and the server replays each ball on its lane', async () => {
+    expect((await api('POST', '/api/games', { patternId: 'house-40', lane: 16, pair: true, players: [player] })).statusCode).toBe(400);
+    const id = (await api('POST', '/api/games', { patternId: 'house-40', lane: 15, pair: true, players: [player] })).json().id;
+    expect((await api('GET', `/api/games/${id}`)).json().game).toMatchObject({ lane: 15, pair: true });
+    const records: ShotRecord[] = [];
+    for (let seq = 0; seq < 6; seq++) {
+      const thrown = { ...THROW, targetBoard: 8 + (seq % 3) };
+      const expected = await inlineReplayer().replay({
+        setups: [player],
+        patternId: 'house-40',
+        records,
+        lane: 15,
+        pair: true,
+        throw: thrown,
+      });
+      const res = (await api('POST', `/api/games/${id}/rolls`, { seq, record: expected, throw: thrown })).json();
+      expect(res).toMatchObject({ verified: true, corrected: false });
+      records.push(res.record);
+    }
+    // Frame 2 is on lane 16: replaying without the pair (all on lane 15) would differ somewhere.
+    const single: ShotRecord[] = [];
+    let differs = false;
+    for (let seq = 0; seq < 6; seq++) {
+      const r = await inlineReplayer().replay({
+        setups: [player],
+        patternId: 'house-40',
+        records: single,
+        lane: 15,
+        throw: { ...THROW, targetBoard: 8 + (seq % 3) },
+      });
+      if (JSON.stringify(r) !== JSON.stringify(records[seq])) differs = true;
+      single.push(r);
+    }
+    expect(differs).toBe(true);
+  });
+});

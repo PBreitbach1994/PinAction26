@@ -49,6 +49,8 @@ interface Room {
   code: string;
   patternId: string;
   lane: number;
+  /** Alternate between `lane` and `lane + 1` each frame. */
+  pair: boolean;
   status: 'lobby' | 'playing' | 'over';
   seats: Seat[];
   match: Match | null;
@@ -61,7 +63,16 @@ interface Room {
 
 const setupSchema = z.object({ styleId, hand, ballId, release: releaseSchema.nullish() }).strict();
 export const clientMessage = z.discriminatedUnion('t', [
-  z.object({ t: z.literal('create'), patternId, lane: z.number().int().min(0).max(24), setup: setupSchema }).strict(),
+  z
+    .object({
+      t: z.literal('create'),
+      patternId,
+      lane: z.number().int().min(0).max(24),
+      pair: z.boolean().default(false),
+      setup: setupSchema,
+    })
+    .strict()
+    .refine((m) => !m.pair || (m.lane >= 1 && m.lane <= 23 && m.lane % 2 === 1), 'a lane pair starts on an odd lane'),
   z.object({ t: z.literal('join'), code: z.string().trim().toUpperCase().length(5), setup: setupSchema }).strict(),
   z.object({ t: z.literal('start') }).strict(),
   z
@@ -112,6 +123,7 @@ export class LiveRooms {
         status: room.status,
         patternId: room.patternId,
         lane: room.lane,
+        pair: room.pair,
         gameId: room.gameId,
         seats: room.seats.map((s, i) => ({
           name: s.name,
@@ -155,6 +167,7 @@ export class LiveRooms {
         code: this.newCode(),
         patternId: msg.patternId,
         lane: msg.lane,
+        pair: msg.pair,
         status: 'lobby',
         seats: [{ userId: user.id, name: user.name.slice(0, 16), setup: msg.setup, peers: new Set([peer]) }],
         match: null,
@@ -200,7 +213,7 @@ export class LiveRooms {
       if (room.seats.length < 2) return this.error(peer, 'Wait for at least one more bowler');
       const players: PlayerSetup[] = room.seats.map((s) => ({ name: s.name, ...s.setup, bumpers: false }));
       room.gameId = await createLiveGame(this.pool, room, players);
-      room.match = new Match(players, room.patternId);
+      room.match = new Match(players, room.patternId, { pair: room.pair });
       room.status = 'playing';
       return this.publish(room);
     }
@@ -329,8 +342,8 @@ async function createLiveGame(pool: Pool, room: Room, players: PlayerSetup[]): P
   if (getOilPattern(room.patternId).id !== room.patternId) throw new Error('Unknown pattern');
   return transaction(pool, async (c) => {
     const { rows } = await c.query<{ id: string }>(
-      `insert into games (owner_id, pattern_id, live_room, lane) values ($1, $2, $3, $4) returning id`,
-      [room.seats[0].userId, room.patternId, room.code, room.lane],
+      `insert into games (owner_id, pattern_id, live_room, lane, pair) values ($1, $2, $3, $4, $5) returning id`,
+      [room.seats[0].userId, room.patternId, room.code, room.lane, room.pair],
     );
     for (const [slot, p] of players.entries()) {
       await c.query(

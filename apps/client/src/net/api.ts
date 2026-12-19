@@ -204,6 +204,7 @@ export interface GameDetail {
   id: string;
   patternId: string;
   lane: number;
+  pair: boolean;
   status: GameStatus;
   createdAt: string;
   players: (PlayerSetup & { slot: number; isMe: boolean })[];
@@ -213,6 +214,7 @@ export interface GameDetail {
 export interface NewGame {
   patternId: string;
   lane: number;
+  pair: boolean;
   players: (PlayerSetup & { isMe: boolean })[];
 }
 

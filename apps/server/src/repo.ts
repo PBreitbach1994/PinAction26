@@ -84,11 +84,10 @@ type CreateGame = z.infer<typeof createGameSchema>;
 
 export async function createGame(pool: Pool, ownerId: string, input: CreateGame): Promise<string> {
   return transaction(pool, async (c) => {
-    const { rows } = await c.query<{ id: string }>(`insert into games (owner_id, pattern_id, lane) values ($1, $2, $3) returning id`, [
-      ownerId,
-      input.patternId,
-      input.lane,
-    ]);
+    const { rows } = await c.query<{ id: string }>(
+      `insert into games (owner_id, pattern_id, lane, pair) values ($1, $2, $3, $4) returning id`,
+      [ownerId, input.patternId, input.lane, input.pair],
+    );
     const id = rows[0].id;
     for (const [slot, p] of input.players.entries()) {
       await c.query(
@@ -105,6 +104,7 @@ interface GameRow {
   id: string;
   pattern_id: string;
   lane: number;
+  pair: boolean;
   career_entry_id: string | null;
   status: 'in_progress' | 'complete' | 'abandoned';
   created_at: Date;
@@ -148,7 +148,7 @@ async function loadGame(db: Db, access: Access, gameId: string, lock = false) {
         : '';
   const params = 'owner' in access ? [gameId, access.owner] : 'participant' in access ? [gameId, access.participant] : [gameId];
   const { rows } = await db.query<GameRow & { owner_id: string }>(
-    `select id, owner_id, pattern_id, lane, career_entry_id, status, created_at, completed_at from games where id = $1 ${where} ${lock ? 'for update' : ''}`,
+    `select id, owner_id, pattern_id, lane, pair, career_entry_id, status, created_at, completed_at from games where id = $1 ${where} ${lock ? 'for update' : ''}`,
     params,
   );
   // Someone else's game looks the same as no game.
@@ -168,11 +168,12 @@ async function loadGame(db: Db, access: Access, gameId: string, lock = false) {
 export async function getGame(db: Db, userId: string, gameId: string) {
   const ownerId = userId;
   const { game, players, rolls } = await loadGame(db, { participant: userId }, gameId);
-  const match = Match.restore(players.map(toSetup), game.pattern_id, rolls);
+  const match = Match.restore(players.map(toSetup), game.pattern_id, rolls, { pair: game.pair });
   return {
     id: game.id,
     patternId: game.pattern_id,
     lane: game.lane,
+    pair: game.pair,
     status: game.status,
     createdAt: game.created_at.toISOString(),
     completedAt: game.completed_at?.toISOString() ?? null,
@@ -240,7 +241,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
     if (game.status !== 'in_progress') throw new HttpError(409, `Game is ${game.status}`);
 
     const setups = players.map(toSetup);
-    const match = Match.restore(setups, game.pattern_id, rolls);
+    const match = Match.restore(setups, game.pattern_id, rolls, { pair: game.pair });
     const next = match.nextBall()!;
     const deviceRecord = normaliseRecord(input.record);
     let record = deviceRecord;
@@ -267,7 +268,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
         if (!owns) throw new HttpError(422, 'Throw refused: that ball (with that layout and surface) is not in your arsenal');
       }
       record = normaliseRecord(
-        await replayer.replay({ setups, patternId: game.pattern_id, records: rolls, lane: game.lane, throw: input.throw }),
+        await replayer.replay({ setups, patternId: game.pattern_id, records: rolls, lane: game.lane, pair: game.pair, throw: input.throw }),
       );
       verified = true;
     }

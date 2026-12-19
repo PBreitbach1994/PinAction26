@@ -71,8 +71,11 @@ export const createGameSchema = z
     players: z.array(playerSchema).min(1).max(4),
     /** Lane 1-24 (each has its own tilt, crown and surface); 0 = flat. */
     lane: z.number().int().min(0).max(24).default(0),
+    /** Alternate between `lane` and `lane + 1` each frame (lane must be odd). */
+    pair: z.boolean().default(false),
   })
   .strict()
+  .refine((g) => !g.pair || (g.lane >= 1 && g.lane <= 23 && g.lane % 2 === 1), 'a lane pair starts on an odd lane (1, 3 ... 23)')
   .refine((g) => g.players.filter((p) => p.isMe).length <= 1, 'only one bowler can be you');
 
 const finite = z.number().finite();

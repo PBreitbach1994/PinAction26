@@ -14,6 +14,7 @@ import type { Db } from './db';
 interface Row {
   id: string;
   pattern_id: string;
+  pair: boolean;
   completed_at: Date;
   league_id: string | null;
   league_week: number | null;
@@ -43,7 +44,7 @@ const SESSION_GAP_MS = 3 * 3600_000;
 export async function honorsAndStats(db: Db, userId: string) {
   const games = (
     await db.query<Row>(
-      `select g.id, g.pattern_id, g.completed_at, g.league_id, g.league_week, g.career_entry_id, p.slot
+      `select g.id, g.pattern_id, g.pair, g.completed_at, g.league_id, g.league_week, g.career_entry_id, p.slot
          from games g join game_players p on p.game_id = g.id
         where p.user_id = $1 and g.status = 'complete' and p.score is not null
         order by g.completed_at, g.id`,
@@ -88,7 +89,7 @@ export async function honorsAndStats(db: Db, userId: string) {
   const reports: { game: Row; report: GameReport }[] = [];
   for (const g of games) {
     try {
-      const m = Match.restore(setupsOf.get(g.id) ?? [], g.pattern_id, rollsOf.get(g.id) ?? []);
+      const m = Match.restore(setupsOf.get(g.id) ?? [], g.pattern_id, rollsOf.get(g.id) ?? [], { pair: g.pair });
       reports.push({ game: g, report: gameReport(m.players[g.slot].game) });
     } catch {
       // A game that can't be rebuilt (shouldn't happen) is left out rather than breaking the page.

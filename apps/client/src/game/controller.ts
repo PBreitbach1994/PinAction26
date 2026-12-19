@@ -17,6 +17,7 @@ import {
   type Aim,
   type ChallengeDef,
   type Rapier,
+  type OilGrid,
   type ReleaseQuality,
   type ShotAnalysis,
   type ThrowParams,
@@ -114,6 +115,16 @@ export class GameController {
   }
 
   private resyncing = false;
+
+  /** Each lane's oil, for the oil map (both lanes of a pair). */
+  oilLanes(): { label: string; grid: OilGrid }[] {
+    const s = this.session;
+    if (!s) return [];
+    const m = this.match;
+    const first = s.laneNumber ? s.laneNumber - (m?.laneIndex() ?? 0) : 0;
+    if (m && m.pair) return m.oils.map((grid, i) => ({ label: `Lane ${first + i}`, grid }));
+    return [{ label: s.laneNumber ? `Lane ${s.laneNumber}` : 'Practice lane', grid: s.oil }];
+  }
 
   /** Which bowling center to draw (purely visual). */
   setCenter(id: string) {
@@ -245,7 +256,7 @@ export class GameController {
   start(
     players: ClientPlayer[],
     patternId: string,
-    opts: { save: boolean; upload: boolean; lane?: number } = { save: true, upload: false },
+    opts: { save: boolean; upload: boolean; lane?: number; pair?: boolean } = { save: true, upload: false },
   ) {
     const local: LocalGame | null = opts.save
       ? {
@@ -256,6 +267,7 @@ export class GameController {
           synced: opts.upload,
           startedAt: new Date().toISOString(),
           lane: opts.lane ?? 0,
+          pair: !!opts.pair,
         }
       : null;
     if (local) {
@@ -267,6 +279,7 @@ export class GameController {
           body: {
             patternId,
             lane: opts.lane ?? 0,
+            pair: !!opts.pair,
             players: players.map((p) => ({
               name: p.name,
               styleId: p.styleId,
@@ -280,12 +293,19 @@ export class GameController {
         });
       }
     }
-    this.begin(new MatchSession(new Match(players, patternId), players, local, opts.lane ?? 0));
+    this.begin(new MatchSession(new Match(players, patternId, { pair: !!opts.pair }), players, local, opts.lane ?? 0));
   }
 
   /** Continues a game saved on this device. */
   resume(local: LocalGame) {
-    this.begin(new MatchSession(Match.restore(local.players, local.patternId, local.records), local.players, local, local.lane ?? 0));
+    this.begin(
+      new MatchSession(
+        Match.restore(local.players, local.patternId, local.records, { pair: !!local.pair }),
+        local.players,
+        local,
+        local.lane ?? 0,
+      ),
+    );
   }
 
   /**
@@ -302,6 +322,7 @@ export class GameController {
       synced: true,
       startedAt: detail.createdAt,
       lane: detail.lane,
+      pair: detail.pair,
     };
     queue.adopt(local.localId, detail.id);
     saveLocalGame(local);
@@ -358,6 +379,8 @@ export class GameController {
     }
     const player = this.player;
     this.sim.setOil(s.oil);
+    this.sim.setTopography(s.topography ?? FLAT);
+    this.sim.setLaneSurface(s.surface);
     this.sim.setBumpers(player.bumpers);
     this.sim.setPins(s.placementsForNextBall());
     this.meter = new TimingMeter({ fallTime: bowlerFor(player).meterFallTime });

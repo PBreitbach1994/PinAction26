@@ -118,6 +118,12 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
             ))}
           </select>
         </label>
+        {s.lane > 0 && (
+          <label class="check">
+            <input type="checkbox" checked={s.pair} onChange={(e) => updateSettings({ pair: e.currentTarget.checked })} />
+            Bowl a lane pair ({pairOf(s.lane)}-{pairOf(s.lane) + 1}): alternate lanes each frame, like league play
+          </label>
+        )}
         <p class="muted small">
           {s.lane
             ? `${laneSurfaceForLane(s.lane).name}: ${laneSurfaceForLane(s.lane).description} ${describeTopography(topographyForLane(s.lane))}`
@@ -243,4 +249,9 @@ function BagEditor({ bag, onChange, onAdd }: { bag: BagBall[]; onChange: (b: Bag
       )}
     </div>
   );
+}
+
+/** The first (odd) lane of the pair a lane belongs to: 15 for 15 or 16. */
+export function pairOf(lane: number): number {
+  return lane % 2 === 1 ? lane : lane - 1;
 }

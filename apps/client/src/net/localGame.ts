@@ -15,6 +15,8 @@ export interface LocalGame {
   startedAt: string;
   /** Lane 1-24 (its tilt, crown and surface); 0 or absent = flat. The server stores it too. */
   lane?: number;
+  /** Alternate between `lane` and `lane + 1` each frame. */
+  pair?: boolean;
 }
 
 const KEY = 'pinaction26.currentGame.v1';

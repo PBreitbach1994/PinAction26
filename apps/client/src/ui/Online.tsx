@@ -5,6 +5,7 @@ import { api, type Duel } from '../net/api';
 import { live, liveError, liveRoom, liveStatus } from '../net/live';
 import { settings } from '../settings';
 import { navigate } from './nav';
+import { pairOf } from './Setup';
 import { careerForOnline, loadCareerForOnline, onlineBowler } from '../net/onlineBowler';
 import { getBall, getStyle } from '@pinaction/core';
 import { updateSettings } from '../settings';
@@ -67,6 +68,7 @@ function Live() {
   const [code, setCode] = useState('');
   const [patternId, setPatternId] = useState(settings.value.patternId);
   const [lane, setLane] = useState(settings.value.lane || 7);
+  const [pair, setPair] = useState(false);
   const error = liveError.value;
 
   if (!room)
@@ -94,7 +96,11 @@ function Live() {
             ))}
           </select>
         </label>
-        <button class="primary" onClick={() => live.create(patternId, lane, mySetup())}>
+        <label class="check">
+          <input type="checkbox" checked={pair} onChange={(e) => setPair(e.currentTarget.checked)} />
+          Lane pair ({pairOf(lane)}-{pairOf(lane) + 1}): alternate lanes each frame
+        </label>
+        <button class="primary" onClick={() => live.create(patternId, pair ? pairOf(lane) : lane, mySetup(), pair)}>
           Create room
         </button>
         <h3>Join a room</h3>

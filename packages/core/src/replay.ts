@@ -31,7 +31,8 @@ export function laneConditions(lane: number): { topography: LaneTopography; surf
 export function replayNextBall(R: Rapier, match: Match, lane: number, t: ThrowParams): ShotRecord {
   const sim = new LaneSim(R, cloneOilGrid(match.oil));
   try {
-    const c = laneConditions(lane);
+    // With a pair, `lane` is the first lane and the ball may be on the second.
+    const c = laneConditions(lane ? lane + match.laneIndex() : 0);
     sim.setTopography(c.topography);
     sim.setLaneSurface(c.surface);
     sim.setBumpers(match.currentPlayer.setup.bumpers);

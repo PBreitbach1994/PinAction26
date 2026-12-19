@@ -9,6 +9,8 @@ export interface ReplayJob {
   /** The balls already saved, in order. */
   records: ShotRecord[];
   lane: number;
+  /** Lanes `lane` and `lane + 1`, alternating each frame. */
+  pair?: boolean;
   throw: ThrowParams;
 }
 
@@ -20,7 +22,7 @@ export interface Replayer {
 
 export async function runJob(job: ReplayJob): Promise<ShotRecord> {
   const R = await initPhysics();
-  return replayNextBall(R, Match.restore(job.setups, job.patternId, job.records), job.lane, job.throw);
+  return replayNextBall(R, Match.restore(job.setups, job.patternId, job.records, { pair: job.pair }), job.lane, job.throw);
 }
 
 /** On the calling thread (tests, and a fallback). */

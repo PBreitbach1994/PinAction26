@@ -9,6 +9,8 @@ import { Results } from './Results';
 import { Scoreboard } from './Scoreboard';
 import { ChallengeBoard, ChallengeResults } from './ChallengeBoard';
 import { ShotInfo } from './ShotInfo';
+import { OilMap } from './OilMap';
+import { useState } from 'preact/hooks';
 
 const PROMPTS: Record<string, string> = {
   aiming: 'Line up, then press Bowl',
@@ -22,6 +24,7 @@ const PROMPTS: Record<string, string> = {
 export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain: () => void; againLabel: string }) {
   // Reading the version subscribes this component to match changes.
   const version = game.version.value;
+  const [showMap, setShowMap] = useState(false);
   const session = ctl.session;
   if (!session) return null;
   const match = ctl.match;
@@ -39,6 +42,9 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
           <button class={s.showOil ? 'on' : ''} onClick={() => updateSettings({ showOil: !s.showOil })} title="Show oil (O)">
             Oil
           </button>
+          <button class={showMap ? 'on' : ''} onClick={() => setShowMap(!showMap)} title="Oil map">
+            Map
+          </button>
           <button onClick={() => navigate('help')} title="How to play">
             ?
           </button>
@@ -47,6 +53,7 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
           </button>
         </div>
       </div>
+      {showMap && <OilMap lanes={ctl.oilLanes()} version={version} onClose={() => setShowMap(false)} />}
       {game.notice.value && (
         <div class="notice" role="status">
           <span>{game.notice.value}</span>

@@ -19,6 +19,7 @@ export function AimPanel({ ctl }: { ctl: GameController }) {
       <div class="panel-title aim-head">
         <span>
           {player.name} <span class="muted">· {getStyle(player.styleId).name}</span>
+          {session.laneNumber ? <span class="muted lane-now"> · Lane {session.laneNumber}</span> : null}
         </span>
         <button class="coach" disabled={disabled || game.coaching.value} onClick={() => ctl.suggestLine()} title="Find my line (C)">
           {game.coaching.value ? 'Reading…' : '🎯 Find my line'}

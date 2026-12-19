@@ -99,21 +99,43 @@ export interface ShotOutcome {
  * A match on one lane: players taking turns, the pins between balls and the
  * oil wearing down as the session goes on. Pure game logic, no rendering.
  */
+export interface MatchOptions {
+  /**
+   * Bowl on a pair of lanes, alternating each frame as in league play: each
+   * lane has its own oil (and wears on its own). Bowler i bowls frame f on
+   * lane (f + i) % 2 of the pair, so alternate bowlers start on opposite lanes.
+   */
+  pair?: boolean;
+}
+
 export class Match {
   readonly players: PlayerState[];
   readonly patternId: string;
-  oil: OilGrid;
-  private freshOil: OilGrid;
+  readonly pair: boolean;
+  /** Each lane's oil: one lane, or the two lanes of a pair. */
+  readonly oils: OilGrid[];
   current = 0;
   /** Where the standing pins are before the next ball. */
   private leftovers: PinPlacement[] | null = null;
 
-  constructor(setups: PlayerSetup[], patternId: string) {
+  constructor(setups: PlayerSetup[], patternId: string, opts: MatchOptions = {}) {
     if (setups.length < 1 || setups.length > 8) throw new Error('A match needs 1 to 8 players');
     this.players = setups.map((setup) => ({ setup, game: newGame() }));
     this.patternId = patternId;
-    this.freshOil = createOilGrid(getOilPattern(patternId));
-    this.oil = cloneOilGrid(this.freshOil);
+    this.pair = !!opts.pair;
+    const fresh = createOilGrid(getOilPattern(patternId));
+    this.oils = this.pair ? [fresh, cloneOilGrid(fresh)] : [fresh];
+  }
+
+  /** Which lane of the pair the next ball is on (0 = the first lane; always 0 without a pair). */
+  laneIndex(): number {
+    if (!this.pair || this.isOver) return 0;
+    return (currentFrameIndex(this.currentPlayer.game) + this.current) % 2;
+  }
+
+  /** The oil on the lane the next ball is bowled on. */
+  get oil(): OilGrid {
+    return this.oils[this.laneIndex()];
   }
 
   get currentPlayer(): PlayerState {
@@ -156,8 +178,9 @@ export class Match {
     const frameBefore = player.game.frames[frameIndex];
     const prevRoll = frameBefore?.rolls[frameBefore.rolls.length - 1];
 
+    const lane = this.laneIndex();
     const roll = addRoll(player.game, before, result.standing, result.gutter);
-    applyBreakdown(this.oil, result.track);
+    applyBreakdown(this.oils[lane], result.track);
 
     const events: ShotEvent[] = [];
     const streak = strikeStreak(player.game);
@@ -198,8 +221,8 @@ export class Match {
   }
 
   /** Rebuilds a match from its saved balls, in order. */
-  static restore(setups: PlayerSetup[], patternId: string, records: ShotRecord[]): Match {
-    const m = new Match(setups, patternId);
+  static restore(setups: PlayerSetup[], patternId: string, records: ShotRecord[], opts: MatchOptions = {}): Match {
+    const m = new Match(setups, patternId, opts);
     for (const r of records) m.recordShotRecord(r);
     return m;
   }
@@ -208,11 +231,6 @@ export class Match {
   nextBall(): { playerIndex: number; frameIndex: number } | null {
     if (this.isOver) return null;
     return { playerIndex: this.current, frameIndex: currentFrameIndex(this.currentPlayer.game) };
-  }
-
-  /** Resets the lane conditions (as if freshly oiled). */
-  reoil() {
-    this.oil = cloneOilGrid(this.freshOil);
   }
 
   /** Style and ball objects for the current player. */

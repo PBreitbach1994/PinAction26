@@ -96,6 +96,8 @@ export interface BowlSession {
   readonly oil: OilGrid;
   readonly topography: LaneTopography;
   readonly surface: LaneSurface;
+  /** The lane number the next ball is on (0 = a flat practice lane). */
+  readonly laneNumber?: number;
   readonly isOver: boolean;
   placementsForNextBall(): PinPlacement[];
   pinsForNextBall(): number[];
@@ -105,19 +107,24 @@ export interface BowlSession {
 /** A game: frames, turns, saving on this device and uploading. */
 export class MatchSession implements BowlSession {
   readonly kind = 'match';
-  readonly topography: LaneTopography;
-  readonly surface: LaneSurface;
 
   constructor(
     readonly match: Match,
     readonly players: ClientPlayer[],
     readonly local: LocalGame | null,
-    lane = 0,
-  ) {
-    // The same conditions the server replays the throws on.
-    const c = laneConditions(lane);
-    this.topography = c.topography;
-    this.surface = c.surface;
+    /** The lane (with a pair, the first of the two). */
+    readonly lane = 0,
+  ) {}
+
+  /** The lane the next ball is on: with a pair it alternates each frame (the server replays it there too). */
+  get laneNumber() {
+    return this.lane ? this.lane + this.match.laneIndex() : 0;
+  }
+  get topography() {
+    return laneConditions(this.laneNumber).topography;
+  }
+  get surface() {
+    return laneConditions(this.laneNumber).surface;
   }
 
   get currentIndex() {
@@ -240,8 +247,8 @@ export class LiveSession implements BowlSession {
   /** Every ball applied so far, in order. */
   private records: ShotRecord[] = [];
   readonly players: ClientPlayer[];
-  readonly topography: LaneTopography;
-  readonly surface: LaneSurface;
+  private readonly lane: number;
+  private readonly pair: boolean;
   readonly mySeat: number;
   /** Shots applied so far (the next shot's seq). */
   seq = 0;
@@ -254,11 +261,20 @@ export class LiveSession implements BowlSession {
         : { name: s.name, styleId: s.styleId, hand: s.hand, ballId: s.ballId, bumpers: false },
     );
     this.patternId = room.patternId;
-    this.match = new Match(this.players, room.patternId);
-    const c = laneConditions(room.lane);
-    this.topography = c.topography;
-    this.surface = c.surface;
+    this.lane = room.lane;
+    this.pair = !!room.pair;
+    this.match = new Match(this.players, room.patternId, { pair: this.pair });
     for (const shot of history) this.apply(shot);
+  }
+
+  get laneNumber() {
+    return this.lane ? this.lane + this.match.laneIndex() : 0;
+  }
+  get topography() {
+    return laneConditions(this.laneNumber).topography;
+  }
+  get surface() {
+    return laneConditions(this.laneNumber).surface;
   }
 
   get currentIndex() {
@@ -297,7 +313,7 @@ export class LiveSession implements BowlSession {
   correct(shot: LiveShot) {
     if (shot.seq >= this.records.length) return;
     this.records = [...this.records.slice(0, shot.seq), shot.record];
-    this.match = Match.restore(this.players, this.patternId, this.records);
+    this.match = Match.restore(this.players, this.patternId, this.records, { pair: this.pair });
     this.seq = this.records.length;
   }
 

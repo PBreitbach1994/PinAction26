@@ -1495,3 +1495,41 @@ button.danger {
   height: 100%;
   background: linear-gradient(90deg, var(--good), var(--cyan));
 }
+
+.oil-map-panel {
+  position: absolute;
+  top: 5.2rem;
+  right: 0.8rem;
+  z-index: 6;
+  max-height: calc(100% - 7rem);
+  overflow: auto;
+  padding: 0.7rem;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  max-width: min(30rem, 94vw);
+}
+.oil-map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.4rem;
+}
+.oil-maps {
+  display: flex;
+  gap: 0.6rem;
+}
+.oil-maps figure {
+  margin: 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+canvas.oil-map {
+  display: block;
+  width: 7rem;
+  height: 22rem;
+  max-height: 55vh;
+  border-radius: 4px;
+  image-rendering: pixelated;
+}

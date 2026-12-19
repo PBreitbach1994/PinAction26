@@ -18,7 +18,7 @@ import { Hud } from './Hud';
 import { Menu } from './Menu';
 import { navigate, screen } from './nav';
 import { SettingsScreen } from './SettingsScreen';
-import { Setup } from './Setup';
+import { pairOf, Setup } from './Setup';
 
 /** What the results screen's main button does: repeat the last game or challenge, or go back to the career. */
 const again = { run: () => navigate('setup'), label: 'Bowl again' };
@@ -58,7 +58,9 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       {
         save: true,
         upload: !!user,
-        lane,
+        // A pair is the lane and its neighbour, starting on the odd one.
+        lane: lane && settings.value.pair ? pairOf(lane) : lane,
+        pair: !!lane && settings.value.pair,
       },
     );
     again.run = () => start(settings.value.players, settings.value.patternId, settings.value.lane);

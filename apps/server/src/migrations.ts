@@ -250,4 +250,12 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table owned_balls add column soak real not null default 0 check (soak between 0 and 1);
     `,
   },
+  {
+    name: '010_lane_pairs',
+    sql: `
+      -- Bowled on a pair of lanes (lane and lane + 1), alternating each frame.
+      alter table games add column pair boolean not null default false;
+      alter table games add constraint games_pair_lane check (not pair or (lane between 1 and 23 and lane % 2 = 1));
+    `,
+  },
 ];

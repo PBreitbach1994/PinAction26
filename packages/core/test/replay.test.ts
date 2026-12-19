@@ -10,12 +10,11 @@ import {
   physicalGame,
   initPhysics,
   LaneSim,
-  laneSurfaceForLane,
+  laneConditions,
   Match,
   powerToSpeed,
   releaseQuality,
   replayNextBall,
-  topographyForLane,
   toShotRecord,
   type PlayerSetup,
   type Rapier,
@@ -31,15 +30,17 @@ beforeAll(async () => {
 });
 
 /** Plays a whole match the way the game does: one LaneSim reused for every ball. */
-function playLikeTheDevice(setups: PlayerSetup[], lane: number, seed: number) {
-  const match = new Match(setups, 'house-40');
+function playLikeTheDevice(setups: PlayerSetup[], lane: number, seed: number, pair = false) {
+  const match = new Match(setups, 'house-40', { pair });
   const sim = new LaneSim(R, match.oil);
-  sim.setTopography(topographyForLane(lane));
-  sim.setLaneSurface(laneSurfaceForLane(lane));
   const rand = seededRandom(seed);
   const balls: { throw: ThrowParams; record: ShotRecord }[] = [];
   while (!match.isOver) {
     const p = match.currentPlayer.setup;
+    // The lane this ball is on (with a pair, it alternates).
+    const c = laneConditions(lane + match.laneIndex());
+    sim.setTopography(c.topography);
+    sim.setLaneSurface(c.surface);
     sim.setOil(match.oil);
     sim.setBumpers(p.bumpers);
     sim.setPins(match.placementsForNextBall());
@@ -105,6 +106,26 @@ describe('server replay', () => {
     expect(balls.length).toBeGreaterThanOrEqual(24);
     expect(marks).toBeGreaterThan(10);
   });
+});
+
+describe('lane pairs', () => {
+  it(
+    'replaying a game on a lane pair (15 and 16: different tilt and crown) gives exactly what the device got',
+    { timeout: 120_000 },
+    () => {
+      const setups: PlayerSetup[] = [
+        { name: 'A', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false },
+        { name: 'B', styleId: 'cranker', hand: 'right', ballId: 'storm-ion-max', bumpers: false },
+      ];
+      const { balls } = playLikeTheDevice(setups, 15, 11, true);
+      const records: ShotRecord[] = [];
+      for (const b of balls) {
+        const match = Match.restore(setups, 'house-40', records, { pair: true });
+        expect(replayNextBall(R, match, 15, b.throw)).toEqual(b.record);
+        records.push(b.record);
+      }
+    },
+  );
 });
 
 describe('frame rate does not change the result', () => {

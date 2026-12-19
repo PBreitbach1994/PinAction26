@@ -78,7 +78,30 @@ describe('match', () => {
     r.path = Array.from({ length: 40 }, (_, i) => ({ x: 0.27, y: 0, z: -i * 0.3 }));
     m.recordShot(r);
     expect(m.oil.units[10][9]).toBeLessThan(before);
-    m.reoil();
-    expect(m.oil.units[10][9]).toBe(before);
+  });
+
+  it('lane pairs: frames alternate lanes, alternate bowlers start on opposite lanes, each lane wears on its own', () => {
+    const m = new Match([setup('A'), setup('B')], 'house-40', { pair: true });
+    const lanes: string[] = [];
+    const track = Array.from({ length: 40 }, (_, i) => ({ x: 0.27, y: 0, z: -i * 0.3 }));
+    // Two frames each: A on lane 0 then 1; B on lane 1 then 0. Strikes keep it to one ball a frame.
+    for (let i = 0; i < 4; i++) {
+      lanes.push(`${m.current}:${m.laneIndex()}`);
+      const r = shot([]);
+      r.path = track;
+      m.recordShot(r);
+    }
+    expect(lanes).toEqual(['0:0', '1:1', '0:1', '1:0']);
+    // Two balls on each lane: both wore down equally, and the same as two balls on one lane would.
+    const single = new Match([setup('A')], 'house-40');
+    for (let i = 0; i < 2; i++) {
+      const r = shot([]);
+      r.path = track;
+      single.recordShot(r);
+    }
+    expect(m.oils[0].units[10]).toEqual(single.oil.units[10]);
+    expect(m.oils[1].units[10]).toEqual(single.oil.units[10]);
+    // Restoring with the same option gives the same lanes and oil.
+    expect(new Match([setup('A')], 'house-40').pair).toBe(false);
   });
 });

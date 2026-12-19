@@ -217,3 +217,27 @@ test('your consistency from several shots: each throw varies, and the server acc
   expect(throws[0].axisRotationDeg).not.toBe(throws[1].axisRotationDeg);
   expect(errors).toEqual([]);
 });
+
+test('a lane pair: alternate lanes each frame, each ball checked on its lane; the oil map shows both lanes', async ({ page }) => {
+  test.slow();
+  const replies: { verified: boolean; corrected: boolean }[] = [];
+  page.on('response', async (r) => {
+    if (/\/rolls$/.test(r.url()) && r.request().method() === 'POST') replies.push(await r.json());
+  });
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
+  await page.getByLabel('Lane', { exact: true }).selectOption('16');
+  await page.getByLabel(/Bowl a lane pair \(15-16\)/).check();
+  await page.getByRole('button', { name: 'Start game' }).click();
+  await expect(page.locator('.lane-now')).toHaveText(' · Lane 15');
+  // Three balls span at least two frames, so at least one is on lane 16.
+  for (let ball = 1; ball <= 3; ball++) {
+    await bowl(page);
+    await expect.poll(() => replies.length, { timeout: SLOW ? 150_000 : 45_000 }).toBe(ball);
+  }
+  for (const r of replies) expect(r).toMatchObject({ verified: true, corrected: false });
+  await page.getByTitle('Oil map').click();
+  await expect(page.locator('.oil-maps figcaption')).toHaveText(['Lane 15', 'Lane 16']);
+  await expect(page.locator('canvas.oil-map')).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
