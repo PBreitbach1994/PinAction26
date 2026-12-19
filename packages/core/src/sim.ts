@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { getBall, type BallSetup, type BallSpec } from './balls';
+import { soakedCover } from './wear';
 import { BallBody, coreOrientation, principalInertia } from './ballDynamics';
 import { COVER_PHYSICS, CONTACT, contactFriction, LANE_SURFACES, type LaneSurface } from './contact';
 import { FLAT, slopeAt, type LaneTopography } from './topography';
@@ -455,7 +456,7 @@ export class LaneSim {
    */
   private stepBall() {
     const b = this.body!;
-    const cover = COVER_PHYSICS[this.ballSpec.coverstock];
+    const cover = soakedCover(COVER_PHYSICS[this.ballSpec.coverstock], this.ballSetup.soak ?? 0);
     const grit = this.ballSetup.grit ?? this.ballSpec.grit;
     const h = SIM_DT / LaneSim.SUBSTEPS;
     for (let k = 0; k < LaneSim.SUBSTEPS; k++) {
@@ -511,7 +512,7 @@ export class LaneSim {
     const m = ballMass(this.ballSpec.weightLb);
     const rg = this.ballSpec.rg * IN;
     const I = m * rg * rg;
-    const mu = COVER_PHYSICS[this.ballSpec.coverstock].muDry * this.laneSurface.dryFactor;
+    const mu = soakedCover(COVER_PHYSICS[this.ballSpec.coverstock], this.ballSetup.soak ?? 0).muDry * this.laneSurface.dryFactor;
     const J = Math.min(mu * m * G * SIM_DT, slip / (1 / m + (BALL_RADIUS * BALL_RADIUS) / I));
     const jx = (-sx / slip) * J;
     const jz = (-sz / slip) * J;

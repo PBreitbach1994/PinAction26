@@ -11,7 +11,7 @@ import {
 import type { Replayer } from './replayer';
 import type { z } from 'zod';
 import { transaction, type Db, type Pool } from './db';
-import { arsenal, onGameComplete } from './career';
+import { accrueWear, arsenal, onGameComplete } from './career';
 import { onDuelGameComplete } from './duels';
 import { onTournamentGameComplete } from './tournaments';
 import type { addRollSchema, createGameSchema, listGamesSchema, preferencesSchema } from './schemas';
@@ -251,8 +251,18 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
       // A career bowler throws only balls they own, as drilled and surfaced.
       if (game.career_entry_id) {
         const eq = input.throw.equipment ?? {};
+        // As drilled; its surface and soak no better than the ball's state now
+        // (within what it was since its last resurface, in case another game
+        // with the same ball finished in between).
         const owns = (await arsenal(c, ownerId)).some(
-          (b) => b.ballId === input.throw!.ballId && canonical(b.layout) === canonical(eq.layout) && b.grit === eq.grit,
+          (b) =>
+            b.ballId === input.throw!.ballId &&
+            canonical(b.layout) === canonical(eq.layout) &&
+            eq.grit !== undefined &&
+            eq.grit >= Math.min(b.grit, b.wornGrit) &&
+            eq.grit <= Math.max(b.grit, b.wornGrit) &&
+            (eq.soak ?? 0) >= 0 &&
+            (eq.soak ?? 0) <= b.soak + 1e-9,
         );
         if (!owns) throw new HttpError(422, 'Throw refused: that ball (with that layout and surface) is not in your arsenal');
       }
@@ -297,6 +307,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
       }
       // Career games earn XP and may settle an event; duels may be decided.
       await onGameComplete(c, gameId, ownerId, gameStats(match.players[0].game));
+      await accrueWear(c, gameId);
       await onDuelGameComplete(c, gameId);
       await onTournamentGameComplete(c, gameId);
     } else {

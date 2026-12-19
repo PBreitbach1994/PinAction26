@@ -241,6 +241,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return career.getCareer(opts.pool, user.id, user.displayName);
   });
 
+  app.post('/api/career/balls/:id/deoil', async (req) => {
+    const user = await requireUser(req);
+    const { id } = gameIdSchema.parse(req.params);
+    await career.deoil(opts.pool, user.id, id);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
   app.post('/api/career/balls/:id/resurface', async (req) => {
     const user = await requireUser(req);
     const { id } = ownedBallParams.parse(req.params);

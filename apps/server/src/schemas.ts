@@ -108,7 +108,10 @@ export const throwSchema = z
     axisRotationDeg: finite.min(0).max(90),
     axisTiltDeg: finite.min(0).max(90),
     launchErrorDeg: finite.min(-10).max(10),
-    equipment: z.object({ layout: layoutSchema.optional(), grit: gritSchema.optional() }).strict().optional(),
+    equipment: z
+      .object({ layout: layoutSchema.optional(), grit: gritSchema.optional(), soak: z.number().min(0).max(1).optional() })
+      .strict()
+      .optional(),
   })
   .strict();
 

@@ -91,7 +91,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
         {
           isMe: true,
           bowler: career.bowler,
-          bag: career.arsenal.map((b) => ({ ballId: b.ballId, layout: b.layout, grit: b.grit })),
+          bag: career.arsenal.map((b) => ({ ballId: b.ballId, layout: b.layout, grit: b.wornGrit, soak: b.soak })),
           ballId: career.arsenal[0]?.ballId,
         },
       ],

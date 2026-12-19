@@ -76,6 +76,8 @@ test('career pro shop sells balls for prize money', async ({ page }) => {
   await expect(page.locator('.owned-ball')).toHaveCount(3);
   // The new ball is drilled the way it was chosen.
   await expect(page.locator('.owned-ball').last()).toContainText('70° x 4"');
+  // Each ball shows its condition (games on the surface, oil soaked), and can be de-oiled.
+  await expect(page.locator('.owned-ball').last()).toContainText('0 games on this surface · 0% oil soaked');
 });
 
 test('admins see whether Cloudflare sync is on', async ({ page }) => {

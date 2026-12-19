@@ -38,6 +38,8 @@ export interface BagBall {
   ballId: string;
   layout?: Layout;
   grit?: number;
+  /** Oil soaked into the cover (career balls wear). */
+  soak?: number;
 }
 
 /** Physical game numbers that differ from the bowling style (career attributes). */

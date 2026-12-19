@@ -1479,3 +1479,19 @@ button.danger {
 .release-grid.spread label {
   font-size: 0.85rem;
 }
+
+.ball-condition {
+  display: grid;
+  gap: 0.2rem;
+  margin-top: 0.3rem;
+}
+.condition-bar {
+  height: 0.3rem;
+  border-radius: 999px;
+  background: rgba(248, 113, 113, 0.35);
+  overflow: hidden;
+}
+.condition-bar > div {
+  height: 100%;
+  background: linear-gradient(90deg, var(--good), var(--cyan));
+}

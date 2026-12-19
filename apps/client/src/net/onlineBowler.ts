@@ -37,7 +37,7 @@ export function playBowler(): SetupPlayer {
 export function onlineBowler(): OnlineBowler {
   const c = careerForOnline.value;
   if (settings.value.onlineBowler === 'career' && c && c.arsenal.length) {
-    const bag = c.arsenal.map((b) => ({ ballId: b.ballId, layout: b.layout, grit: b.grit }));
+    const bag = c.arsenal.map((b) => ({ ballId: b.ballId, layout: b.layout, grit: b.wornGrit, soak: b.soak }));
     return { source: 'career', styleId: c.state.styleId, hand: c.state.hand, ballId: bag[0].ballId, release: c.state.release ?? null, bag };
   }
   const p = playBowler();

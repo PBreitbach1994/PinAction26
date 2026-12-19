@@ -192,3 +192,51 @@ describe('career with your own release', () => {
     expect(res.statusCode).toBe(422);
   });
 });
+
+describe('ball wear', () => {
+  const WEARER = 'wear@example.com';
+  const as = (method: 'GET' | 'POST', url: string, body?: unknown) =>
+    app.inject({ method, url, payload: body as object, headers: { 'x-test-user': WEARER } });
+
+  it('each game wears the balls thrown; de-oil and resurface restore them; throws must match', async () => {
+    await as('POST', '/api/career', { styleId: 'tweener', hand: 'right' });
+    await as('POST', '/api/career/entry', { eventId: 'league-night' });
+    const id = (await as('POST', '/api/career/entry/game')).json().id;
+    let owned = (await as('GET', '/api/career')).json().career.arsenal as {
+      id: string;
+      ballId: string;
+      layout: unknown;
+      grit: number;
+      wornGrit: number;
+      soak: number;
+      gamesOnCover: number;
+    }[];
+    let ball = owned.find((b) => b.ballId === 'hybrid-benchmark')!;
+    expect(ball).toMatchObject({ gamesOnCover: 0, soak: 0 });
+    const mine = { ...THROW, revRpm: 350, speedMph: 17, equipment: { layout: ball.layout, grit: ball.wornGrit, soak: ball.soak } };
+    // Claiming a more soaked (or otherwise different) ball than it is: refused.
+    const bad = await as('POST', `/api/games/${id}/rolls`, {
+      seq: 0,
+      record: STRIKE,
+      throw: { ...mine, equipment: { ...mine.equipment, soak: 0.5 } },
+    });
+    expect(bad.statusCode).toBe(422);
+    // Bowl the game out (the server's replay decides the pins).
+    for (let seq = 0; seq < 21; seq++) {
+      const res = await as('POST', `/api/games/${id}/rolls`, { seq, record: STRIKE, throw: mine });
+      expect(res.statusCode, res.body).toBe(200);
+      if (res.json().complete) break;
+    }
+    owned = (await as('GET', '/api/career')).json().career.arsenal;
+    ball = owned.find((b) => b.ballId === 'hybrid-benchmark')!;
+    expect(ball.gamesOnCover).toBe(1);
+    expect(ball.soak).toBeGreaterThan(0);
+    expect(owned.find((b) => b.ballId === 'house-plastic')!.gamesOnCover).toBe(0); // not thrown
+    const before = (await as('GET', '/api/career')).json().career.state.money;
+    let c = (await as('POST', `/api/career/balls/${ball.id}/deoil`)).json().career;
+    expect(c.state.money).toBe(before - 10);
+    expect(c.arsenal.find((b: { id: string }) => b.id === ball.id).soak).toBeLessThan(ball.soak);
+    c = (await as('POST', `/api/career/balls/${ball.id}/resurface`, { grit: 1000 })).json().career;
+    expect(c.arsenal.find((b: { id: string }) => b.id === ball.id)).toMatchObject({ gamesOnCover: 0, grit: 1000, wornGrit: 1000 });
+  });
+});

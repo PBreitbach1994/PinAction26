@@ -192,6 +192,22 @@ Pin action is chaotic, so each figure from 23 single shots is good to about
 the 10 pin, as in USBC's graphs (`test/carry.test.ts` holds both).
 Report: `npx tsx packages/core/scripts/usbcCarry.ts`.
 
+## Ball wear (`wear.ts`)
+
+Career balls wear as they are used. After each finished game, every owned
+ball thrown in it gets one more game on its surface and soaks up oil:
+
+- The surface smooths towards a 4000-grit lane shine (63% of the way after
+  60 games), so a sanded ball reads the lane later and later. Resurfacing
+  restores it (and lets some oil out).
+- The cover soaks up oil at a rate set by its absorption (solid reactive the
+  fastest, plastic not at all). A fully soaked cover has 15% less dry
+  friction: it hooks less. De-oiling draws 85% of it out.
+
+These rates are tuning choices (no study publishes them), set so a ball
+loses its edge over a few dozen games. Throws carry the ball's grit and soak;
+the server checks them against the ball's state.
+
 ## Known limitations
 
 - Oil is not removed from the lane during a shot by the ball model; lane

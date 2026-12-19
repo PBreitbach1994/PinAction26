@@ -25,7 +25,14 @@ export interface OwnedBall {
   id: string;
   ballId: string;
   layout: Layout;
+  /** Grit it was last resurfaced to. */
   grit: number;
+  /** Games since then. */
+  gamesOnCover: number;
+  /** The surface now, smoothed by those games. */
+  wornGrit: number;
+  /** Oil soaked into the cover, 0 to 1. */
+  soak: number;
 }
 
 export interface Career {
@@ -287,6 +294,7 @@ export const api = {
     request<{ career: Career }>('POST', '/api/career/points', points).then((r) => r.career),
   buyBall: (ballId: string, layout: Layout, grit?: number) =>
     request<{ career: Career }>('POST', '/api/career/balls', { ballId, layout, grit }).then((r) => r.career),
+  deoil: (id: string) => request<{ career: Career }>('POST', `/api/career/balls/${id}/deoil`).then((r) => r.career),
   resurface: (id: string, grit: number) =>
     request<{ career: Career }>('POST', `/api/career/balls/${id}/resurface`, { grit }).then((r) => r.career),
   redrill: (id: string, layout: Layout) =>

@@ -96,8 +96,10 @@ export const DEFAULT_LAYOUT: Layout = LAYOUT_PRESETS[0].layout;
 /** A particular ball as drilled and surfaced (what a bowler actually throws). */
 export interface BallSetup {
   layout?: Layout;
-  /** Current surface grit (after a resurface); defaults to the factory finish. */
+  /** Current surface grit (after a resurface, and as worn); defaults to the factory finish. */
   grit?: number;
+  /** How saturated with oil the cover is, 0 (fresh) to 1 (dead); see wear.ts. */
+  soak?: number;
 }
 
 /** PinAction's own house balls (always available). */

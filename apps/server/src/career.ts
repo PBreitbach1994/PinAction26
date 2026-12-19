@@ -4,6 +4,9 @@ import {
   applyEventOutcome,
   canEnter,
   hashSeed,
+  deoiled,
+  soakAfterGame,
+  wornGrit,
   careerBowler,
   DEFAULT_LAYOUT,
   eventOutcome,
@@ -31,6 +34,7 @@ export function priceOf(ballId: string): number {
 }
 export const RESURFACE_COST = 15;
 export const REDRILL_COST = 40;
+export const DEOIL_COST = 10;
 export const MAX_ARSENAL = 8;
 const STARTER_BALLS = ['house-plastic', 'hybrid-benchmark'];
 
@@ -38,7 +42,14 @@ export interface OwnedBall {
   id: string;
   ballId: string;
   layout: Layout;
+  /** Grit it was last resurfaced to. */
   grit: number;
+  /** Games bowled with it since then. */
+  gamesOnCover: number;
+  /** The surface now (smoothed by those games): what it is thrown with. */
+  wornGrit: number;
+  /** Oil soaked into the cover, 0 (fresh) to 1. */
+  soak: number;
 }
 
 async function loadState(db: Db, userId: string, lock = false): Promise<CareerState | null> {
@@ -64,11 +75,19 @@ export function careerLane(gameId: string): number {
 }
 
 export async function arsenal(db: Db, userId: string): Promise<OwnedBall[]> {
-  const { rows } = await db.query<{ id: string; ball_id: string; layout: Layout; grit: number }>(
-    `select id, ball_id, layout, grit from owned_balls where user_id = $1 order by created_at`,
+  const { rows } = await db.query<{ id: string; ball_id: string; layout: Layout; grit: number; games_on_cover: number; soak: number }>(
+    `select id, ball_id, layout, grit, games_on_cover, soak from owned_balls where user_id = $1 order by created_at`,
     [userId],
   );
-  return rows.map((r) => ({ id: r.id, ballId: r.ball_id, layout: r.layout, grit: r.grit }));
+  return rows.map((r) => ({
+    id: r.id,
+    ballId: r.ball_id,
+    layout: r.layout,
+    grit: r.grit,
+    gamesOnCover: r.games_on_cover,
+    wornGrit: wornGrit(r.grit, r.games_on_cover),
+    soak: Number(r.soak),
+  }));
 }
 
 interface EntryRow {
@@ -196,10 +215,10 @@ export async function buyBall(pool: Pool, userId: string, ballId: string, layout
 }
 
 async function ownedBall(c: Db, userId: string, id: string) {
-  const { rows } = await c.query<{ ball_id: string }>(`select ball_id from owned_balls where id = $1 and user_id = $2 for update`, [
-    id,
-    userId,
-  ]);
+  const { rows } = await c.query<{ ball_id: string; soak: number }>(
+    `select ball_id, soak from owned_balls where id = $1 and user_id = $2 for update`,
+    [id, userId],
+  );
   if (!rows[0]) throw new HttpError(404, 'Ball not found');
   return rows[0];
 }
@@ -208,8 +227,56 @@ export async function resurface(pool: Pool, userId: string, id: string, grit: nu
   return transaction(pool, async (c) => {
     await ownedBall(c, userId, id);
     await charge(c, userId, RESURFACE_COST);
-    await c.query(`update owned_balls set grit = $2 where id = $1`, [id, grit]);
+    // A fresh surface; sanding also opens up the cover and lets some oil out.
+    await c.query(`update owned_balls set grit = $2, games_on_cover = 0, soak = round((soak * 0.7)::numeric, 3) where id = $1`, [id, grit]);
   });
+}
+
+/** De-oiling: the pro shop draws most of the soaked-in oil back out of the cover. */
+export async function deoil(pool: Pool, userId: string, id: string) {
+  return transaction(pool, async (c) => {
+    const b = await ownedBall(c, userId, id);
+    await charge(c, userId, DEOIL_COST);
+    await c.query(`update owned_balls set soak = $2 where id = $1`, [id, deoiled(Number(b.soak ?? 0))]);
+  });
+}
+
+/**
+ * After a game, the owned balls each bowler threw in it have one more game
+ * on their surface and soak up a little more oil. Balls are matched by ball
+ * and layout (what the throw says it was).
+ */
+export async function accrueWear(c: Db, gameId: string) {
+  const { rows } = await c.query<{ user_id: string; throw: { ballId: string; equipment?: { layout?: Layout } } }>(
+    `select p.user_id, r.throw from rolls r join game_players p on p.game_id = r.game_id and p.slot = r.slot
+      where r.game_id = $1 and p.user_id is not null and r.throw is not null`,
+    [gameId],
+  );
+  const used = new Map<string, { userId: string; ballId: string; layout: Layout }>();
+  for (const r of rows) {
+    const layout = r.throw.equipment?.layout;
+    if (!layout) continue;
+    used.set(`${r.user_id}|${r.throw.ballId}|${layout.pinToPapIn}|${layout.drillAngleDeg}`, {
+      userId: r.user_id,
+      ballId: r.throw.ballId,
+      layout,
+    });
+  }
+  for (const u of used.values()) {
+    const owned = (
+      await c.query<{ id: string; soak: number }>(
+        `select id, soak from owned_balls where user_id = $1 and ball_id = $2
+           and (layout->>'pinToPapIn')::float = $3 and (layout->>'drillAngleDeg')::float = $4
+         order by created_at limit 1`,
+        [u.userId, u.ballId, u.layout.pinToPapIn, u.layout.drillAngleDeg],
+      )
+    ).rows[0];
+    if (!owned) continue;
+    await c.query(`update owned_balls set games_on_cover = games_on_cover + 1, soak = $2 where id = $1`, [
+      owned.id,
+      soakAfterGame(Number(owned.soak), getBall(u.ballId).coverstock),
+    ]);
+  }
 }
 
 export async function redrill(pool: Pool, userId: string, id: string, layout: Layout) {

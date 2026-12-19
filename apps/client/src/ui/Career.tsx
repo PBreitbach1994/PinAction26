@@ -165,6 +165,7 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
           onShop={() => setTab('shop')}
           onRedrill={(b, layout) => act(() => api.redrill(b.id, layout), 'Redrilled.')}
           onResurface={(b, grit) => act(() => api.resurface(b.id, grit), 'Resurfaced.')}
+          onDeoil={(b) => act(() => api.deoil(b.id), 'De-oiled.')}
           onSell={(b) => window.confirm(`Sell the ${getBall(b.ballId).name}?`) && act(() => api.sellBall(b.id), 'Sold.')}
         />
       )}
@@ -410,12 +411,14 @@ function Bag({
   onShop,
   onRedrill,
   onResurface,
+  onDeoil,
   onSell,
 }: {
   career: CareerData;
   onShop: () => void;
   onRedrill: (b: OwnedBall, l: Layout) => void;
   onResurface: (b: OwnedBall, grit: number) => void;
+  onDeoil: (b: OwnedBall) => void;
   onSell: (b: OwnedBall) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -437,7 +440,7 @@ function Bag({
                   {spec.brand} {spec.name}
                 </span>
                 <span class="muted small">
-                  {b.layout.drillAngleDeg}° x {b.layout.pinToPapIn}" · {b.grit} grit
+                  {b.layout.drillAngleDeg}° x {b.layout.pinToPapIn}" · {b.grit} grit{b.wornGrit !== b.grit ? ` (now ${b.wornGrit})` : ''}
                 </span>
                 <button
                   class="link"
@@ -450,12 +453,16 @@ function Bag({
                   {isOpen ? 'Close' : 'Pro shop work'}
                 </button>
               </div>
+              <BallCondition ball={b} />
               {isOpen && layout && grit && (
                 <div class="bag-ball-edit">
                   <LayoutPicker value={layout} onChange={setLayout} />
                   <button onClick={() => onRedrill(b, layout)}>Redrill ($40)</button>
                   <GritPicker value={grit} onChange={setGrit} />
                   <button onClick={() => onResurface(b, grit)}>Resurface ($15)</button>
+                  <button disabled={b.soak < 0.02} onClick={() => onDeoil(b)}>
+                    De-oil ($10)
+                  </button>
                   <button class="danger" onClick={() => onSell(b)}>
                     Sell (${Math.floor((spec.price ?? 0) / 3)})
                   </button>
@@ -476,4 +483,30 @@ function ordinal(n: number): string {
   const s = ['th', 'st', 'nd', 'rd'];
   const v = n % 100;
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+/**
+ * How worn a ball is: games on its surface (it smooths out, so it reads the
+ * lane later) and oil soaked into the cover (it hooks less until de-oiled).
+ */
+function BallCondition({ ball }: { ball: OwnedBall }) {
+  const soakPct = Math.round(ball.soak * 100);
+  const advice =
+    ball.soak >= 0.5
+      ? 'Losing its hook: de-oil it.'
+      : ball.gamesOnCover >= 60
+        ? 'Due a resurface.'
+        : ball.soak >= 0.25
+          ? 'Getting oily.'
+          : 'Good shape.';
+  return (
+    <div class="ball-condition">
+      <span class="muted small">
+        {ball.gamesOnCover} game{ball.gamesOnCover === 1 ? '' : 's'} on this surface · {soakPct}% oil soaked · {advice}
+      </span>
+      <div class="condition-bar" title={`${soakPct}% oil soaked`}>
+        <div style={{ width: `${100 - soakPct}%` }} />
+      </div>
+    </div>
+  );
 }

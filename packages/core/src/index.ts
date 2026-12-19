@@ -24,3 +24,4 @@ export * from './league';
 export * from './replay';
 export * from './centers';
 export * from './honors';
+export * from './wear';

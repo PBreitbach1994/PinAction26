@@ -242,4 +242,12 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table game_players add column release jsonb;
     `,
   },
+  {
+    name: '009_ball_wear',
+    sql: `
+      -- Ball wear: games since the last resurface (the surface smooths) and oil soaked into the cover.
+      alter table owned_balls add column games_on_cover integer not null default 0;
+      alter table owned_balls add column soak real not null default 0 check (soak between 0 and 1);
+    `,
+  },
 ];

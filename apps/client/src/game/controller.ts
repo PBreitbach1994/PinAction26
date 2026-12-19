@@ -478,7 +478,9 @@ export class GameController {
       axisRotationDeg: b.axisRotationDeg,
       axisTiltDeg: b.axisTilt,
       launchErrorDeg: release?.launchErrorDeg ?? 0,
-      ...(ball.layout || ball.grit ? { equipment: { layout: ball.layout, grit: ball.grit } } : {}),
+      ...(ball.layout || ball.grit || ball.soak
+        ? { equipment: { layout: ball.layout, grit: ball.grit, ...(ball.soak ? { soak: ball.soak } : {}) } }
+        : {}),
     };
   }
 
