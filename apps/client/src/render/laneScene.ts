@@ -197,6 +197,7 @@ export class LaneScene {
     this.oilMesh.position.set(0, 0.0015, -oilLen / 2);
     this.oilMesh.visible = false;
     this.scene.add(this.oilMesh);
+    this.warmUp();
   }
 
   private buildLane(active: boolean, offset: number): THREE.Group {
@@ -290,6 +291,16 @@ export class LaneScene {
     this.pinSpot.intensity = t.pinSpot;
     (sharedCappingMaterial() as THREE.MeshStandardMaterial).color.set(t.capping);
     (sharedKickbackMaterial() as THREE.MeshStandardMaterial).color.set(t.kickback);
+    this.warmUp();
+  }
+
+  /**
+   * Compiles every material's shaders now, including things not yet in view
+   * (the bowler, behind the aiming camera), so nothing stalls the first time
+   * it appears, such as the first swing.
+   */
+  private warmUp() {
+    if (this.ball) this.renderer.compile(this.scene, this.camera);
   }
 
   setQuality(q: Quality) {

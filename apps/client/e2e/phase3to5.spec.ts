@@ -120,11 +120,13 @@ test('career with your own numbers: saved, thrown with, checked by the server; t
   await button.dispatchEvent('pointerdown');
   await expect(page.locator('.meter-readout')).toHaveText(/^Power \d+% · \d+\.\d mph$/);
   const first = await page.locator('.meter-readout').textContent();
-  await page.waitForTimeout(300);
-  expect(await page.locator('.meter-readout').textContent()).not.toBe(first); // rising
+  await expect.poll(() => page.locator('.meter-readout').textContent(), { timeout: 5_000 }).not.toBe(first); // rising
+  // Set the power once it's past 40% (so there's time to check it before the swing ends by itself).
+  const percent = async () => Number(/(\d+)%/.exec((await page.locator('.meter-readout').textContent()) ?? '')?.[1] ?? 0);
+  await expect.poll(percent, { timeout: 5_000, intervals: [20] }).toBeGreaterThanOrEqual(40);
   await button.dispatchEvent('pointerdown');
   const set = await page.locator('.meter-readout').textContent();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(150);
   expect(await page.locator('.meter-readout').textContent()).toBe(set); // locked in
   await button.dispatchEvent('pointerdown');
 
