@@ -1540,3 +1540,39 @@ canvas.oil-map {
 .honor {
   grid-template-columns: 4rem 1fr auto;
 }
+
+.test-drive {
+  padding: 0.8rem;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  margin-bottom: 1rem;
+}
+.test-drive-body {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+canvas.test-drive-lane {
+  height: 24rem;
+  width: 6.5rem;
+}
+.test-drive-table {
+  flex: 1;
+  min-width: 16rem;
+}
+.test-drive-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.5rem 0.8rem;
+  margin-bottom: 0.8rem;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--cyan);
+}

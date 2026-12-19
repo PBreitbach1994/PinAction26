@@ -14,6 +14,9 @@ import {
   releaseVariation,
   getBall,
   sparePlan,
+  physicalGame,
+  type Release,
+  type TestDriveBall,
   SIM_DT,
   TimingMeter,
   type Aim,
@@ -89,6 +92,9 @@ const MAX_STEPS_PER_FRAME = 60;
  * (physics) and drives the LaneScene (graphics) each frame; the session owns
  * the rules and saving.
  */
+/** The game controller, for screens outside the game (e.g. the pro shop's test drive). */
+export const controllerRef: { current: GameController | null } = { current: null };
+
 export class GameController {
   session: BowlSession | null = null;
   private sim: LaneSim;
@@ -107,6 +113,7 @@ export class GameController {
     private scene: LaneScene,
   ) {
     this.sim = new LaneSim(R, createOilGrid(getOilPattern('house-40')));
+    controllerRef.current = this;
     this.sim.onImpact = (_kind, strength) => sound.clack(strength);
     // When the server corrects a ball of the current game, reload it (between balls).
     effect(() => {
@@ -117,6 +124,28 @@ export class GameController {
   }
 
   private resyncing = false;
+
+  /**
+   * The pro shop's test drive: the given bowler (style, hand, release) throws
+   * each ball at a normal 70% shot from their usual stance on a fresh pattern.
+   */
+  testDrive(bowler: { styleId: string; hand: 'right' | 'left'; release?: Release | null }, balls: TestDriveBall[], patternId: string) {
+    this.coach ??= new Coach(this.R);
+    const g = physicalGame(bowler);
+    const aim = getStyle(bowler.styleId).defaultAim;
+    const t: ThrowParams = {
+      hand: bowler.hand,
+      ballId: balls[0]?.ballId ?? 'hybrid-benchmark',
+      laydownBoard: aim.laydownBoard,
+      targetBoard: aim.targetBoard,
+      speedMph: powerToSpeed(0.7, g.speedRange),
+      revRpm: g.revRate,
+      axisRotationDeg: g.axisRotationDeg,
+      axisTiltDeg: g.axisTilt,
+      launchErrorDeg: 0,
+    };
+    return this.coach.testDrive({ patternId, throw: t, balls });
+  }
 
   /** Each lane's oil, for the oil map (both lanes of a pair). */
   oilLanes(): { label: string; grid: OilGrid }[] {

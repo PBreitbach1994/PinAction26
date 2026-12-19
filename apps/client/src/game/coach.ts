@@ -8,6 +8,9 @@ import {
   type OilGrid,
   type Rapier,
   type ThrowParams,
+  testDrive,
+  type TestDriveBall,
+  type TestDriveResult,
 } from '@pinaction/core';
 
 /**
@@ -42,6 +45,20 @@ export function coachRequest(id: number, oil: OilGrid, topography: LaneTopograph
   return { id, patternId: oil.def.id, oil: oil.units.map((r) => new Float32Array(r)), topography, surface, throw: t };
 }
 
+/** The pro shop's test drive, run in the same worker. */
+export interface TestDriveRequest {
+  kind: 'testDrive';
+  id: number;
+  patternId: string;
+  throw: ThrowParams;
+  balls: TestDriveBall[];
+}
+export interface TestDriveReply {
+  id: number;
+  results: TestDriveResult[] | null;
+  error?: string;
+}
+
 /** Runs the search on its own simulation (never the real lane's). */
 export function solve(R: Rapier, req: CoachRequest): CoachReply {
   const probe = new LaneSim(R, { def: getOilPattern(req.patternId), units: req.oil });
@@ -73,6 +90,17 @@ export class Coach {
   private waiting = new Map<number, (r: CoachReply) => void>();
 
   constructor(private R: Rapier) {}
+
+  /** Compares balls (see core testDrive). */
+  testDrive(req: Omit<TestDriveRequest, 'id' | 'kind'>): Promise<TestDriveReply> {
+    const full: TestDriveRequest = { ...req, kind: 'testDrive', id: this.next++ };
+    const w = this.ensureWorker();
+    if (!w) return new Promise((resolve) => setTimeout(() => resolve({ id: full.id, results: testDrive(this.R, full) }), 30));
+    return new Promise((resolve) => {
+      this.waiting.set(full.id, resolve as unknown as (r: CoachReply) => void);
+      w.postMessage(full);
+    });
+  }
 
   find(req: Omit<CoachRequest, 'id'>): Promise<CoachReply> {
     const full = { ...req, id: this.next++ };

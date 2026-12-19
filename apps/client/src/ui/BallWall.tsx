@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'preact/hooks';
 import { BALLS, COVER_PHYSICS, type BallSpec, type Coverstock } from '@pinaction/core';
 import { hookRating, RatingBars, SpecTable } from './Equipment';
+import { TestDrive } from './TestDrive';
 
 /**
  * Every ball, with filters and full specs. Used to browse, to pick balls for
@@ -21,6 +22,9 @@ export function BallWall({
   const [cover, setCover] = useState<'all' | Coverstock>('all');
   const [sort, setSort] = useState<'brand' | 'hook' | 'price'>('brand');
   const [open, setOpen] = useState<string | null>(null);
+  /** Balls picked for the test drive (up to three), and whether it's showing. */
+  const [drive, setDrive] = useState<string[]>([]);
+  const [driving, setDriving] = useState(false);
   const brands = useMemo(() => [...new Set(BALLS.map((b) => b.brand))].sort(), []);
   const list = BALLS.filter((b) => (brand === 'all' || b.brand === brand) && (cover === 'all' || b.coverstock === cover)).sort((a, b) =>
     sort === 'hook'
@@ -34,6 +38,20 @@ export function BallWall({
     <div class="screen ball-wall">
       <h2>{title}</h2>
       {note && <p class="muted">{note}</p>}
+      {driving && drive.length > 0 && (
+        <TestDrive ballIds={drive} onClose={() => setDriving(false)} onRemove={(id) => setDrive(drive.filter((x) => x !== id))} />
+      )}
+      {drive.length > 0 && !driving && (
+        <div class="test-drive-bar">
+          <span>Test drive: {drive.map((id) => BALLS.find((b) => b.id === id)?.name).join(', ')}</span>
+          <button class="primary" onClick={() => setDriving(true)}>
+            Test drive ({drive.length})
+          </button>
+          <button class="link" onClick={() => setDrive([])}>
+            Clear
+          </button>
+        </div>
+      )}
       <div class="filters">
         <select value={brand} onChange={(e) => setBrand(e.currentTarget.value)} aria-label="Brand">
           <option value="all">All brands</option>
@@ -87,6 +105,15 @@ export function BallWall({
                       Specs source
                     </a>
                   )}
+                  <button
+                    disabled={!drive.includes(b.id) && drive.length >= 3}
+                    onClick={() => {
+                      setDriving(false);
+                      setDrive(drive.includes(b.id) ? drive.filter((x) => x !== b.id) : [...drive, b.id]);
+                    }}
+                  >
+                    {drive.includes(b.id) ? 'Remove from test drive' : drive.length >= 3 ? 'Test drive full (3)' : 'Add to test drive'}
+                  </button>
                   {action && (
                     <button class="primary" disabled={!!blocked} title={blocked ?? undefined} onClick={() => action.run(b)}>
                       {blocked ?? action.label(b)}

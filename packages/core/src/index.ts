@@ -26,3 +26,4 @@ export * from './centers';
 export * from './honors';
 export * from './wear';
 export * from './spare';
+export * from './testDrive';

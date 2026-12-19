@@ -133,3 +133,21 @@ test('career with your own numbers: saved, thrown with, checked by the server; t
   expect(replies[0]).toMatchObject({ verified: true, corrected: false });
   expect(errors).toEqual([]);
 });
+
+test('test drive: compare balls on the same shot, in a worker, with a top-down path chart', async ({ page }) => {
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /Ball wall/ }).click();
+  await page.getByLabel('Sort').selectOption('hook');
+  for (const i of [0, 4]) {
+    await page.locator('.ball-card-head').nth(i).click();
+    await page.getByRole('button', { name: 'Add to test drive' }).click();
+  }
+  await page.getByRole('button', { name: 'Test drive (2)' }).click();
+  await expect(page.locator('.test-drive-table tbody tr')).toHaveCount(2, { timeout: SLOW ? 120_000 : 30_000 });
+  await expect(page.locator('.test-drive-table tbody tr').first()).toContainText(/@ \d+ ft/);
+  await expect(page.locator('canvas.test-drive-lane')).toBeVisible();
+  // Another pattern reruns it.
+  await page.getByLabel('Test drive oil pattern').selectOption({ index: 3 });
+  await expect(page.locator('.test-drive-table tbody tr')).toHaveCount(2, { timeout: SLOW ? 120_000 : 30_000 });
+  expect(errors).toEqual([]);
+});
