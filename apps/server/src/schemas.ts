@@ -239,3 +239,5 @@ export const pushSubscriptionSchema = z
   })
   .strict();
 export const pushEndpointSchema = z.object({ endpoint: z.string().max(1000) }).strict();
+
+export const signContractSchema = z.object({ offerId: z.string().min(1).max(80) }).strict();

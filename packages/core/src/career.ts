@@ -1,6 +1,7 @@
 import { addRoll, isGameComplete, newGame, pinsForNextBall, totalScore, type PlayerGame } from './scoring';
 import { getStyle, physicalGame, type BowlerStyle, type Release } from './bowler';
 import { hashSeed, seededRandom } from './random';
+import type { ActiveContract, ContractRecord } from './contracts';
 
 /**
  * Career mode: a bowler who improves with play. Progress comes from two
@@ -44,6 +45,10 @@ export interface CareerState {
   bestTier: number;
   /** The bowler's own measured release (from a sensor or tracker), if entered: their starting point. */
   release?: Release | null;
+  /** A sponsorship contract (see contracts.ts). */
+  contract?: ActiveContract | null;
+  /** Past contracts, newest first. */
+  contractHistory?: ContractRecord[];
 }
 
 export function newCareer(styleId: string, hand: 'right' | 'left'): CareerState {
@@ -578,4 +583,9 @@ export function applyEventOutcome(state: CareerState, ev: EventDef, o: EventOutc
     eventsWon: state.eventsWon + (o.place === 1 ? 1 : 0),
     bestTier: Math.max(state.bestTier, ev.tier),
   };
+}
+
+/** The level each tier opens at (its first event). */
+export function tierMinLevels(): number[] {
+  return TIERS.map((_, t) => Math.min(...EVENTS.filter((e) => e.tier === t).map((e) => e.minLevel)));
 }

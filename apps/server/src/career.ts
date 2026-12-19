@@ -10,6 +10,12 @@ import {
   careerBowler,
   DEFAULT_LAYOUT,
   eventOutcome,
+  applyContractEvent,
+  contractOffers,
+  releaseContract,
+  shopPrice,
+  signContract,
+  tierMinLevels,
   gamesStillToBowl,
   stepladderFinal,
   EVENTS,
@@ -159,6 +165,7 @@ export async function getCareer(db: Db, userId: string, playerName: string) {
       arsenal: await arsenal(db, userId),
       entry: await activeEntry(db, userId, playerName),
       events: EVENTS.map((ev) => ({ id: ev.id, blockedBy: canEnter(state, ev) })),
+      offers: contractOffers(state, tierMinLevels()),
       recent,
     },
   };
@@ -220,7 +227,9 @@ export async function buyBall(pool: Pool, userId: string, ballId: string, layout
   return transaction(pool, async (c) => {
     const owned = await arsenal(c, userId);
     if (owned.length >= MAX_ARSENAL) throw new HttpError(422, `Your bag holds ${MAX_ARSENAL} balls; sell one first`);
-    await charge(c, userId, priceOf(ballId));
+    // A sponsor's balls are cheaper for their staff.
+    const s = await requireState(c, userId, true);
+    await charge(c, userId, shopPrice(s, ballId, priceOf(ballId)));
     await c.query(`insert into owned_balls (user_id, ball_id, layout, grit) values ($1, $2, $3, $4)`, [
       userId,
       ballId,
@@ -416,6 +425,17 @@ export async function onGameComplete(c: Db, gameId: string, ownerId: string, sta
   if (entry.status === 'active' && scores.length >= ev.games && !gamesStillToBowl(ev, Number(entry.seed), scores)) {
     const outcome = eventOutcome(ev, Number(entry.seed), scores);
     s = addXp(applyEventOutcome(s, ev, outcome), outcome.xp).state;
+    if (s.contract) {
+      // The sponsor pays if their ball was thrown (every throw of the event's games counts).
+      const balls = (
+        await c.query<{ ball: string }>(
+          `select r.throw->>'ballId' as ball from rolls r join games g on g.id = r.game_id
+            where g.career_entry_id = $1 and g.status = 'complete' and r.throw is not null`,
+          [entryId],
+        )
+      ).rows.map((r) => r.ball);
+      s = applyContractEvent(s, ev, outcome, balls, scores).state;
+    }
     await c.query(`update career_entries set status = 'finished', finished_at = now(), place = $2, prize = $3, xp = $4 where id = $1`, [
       entryId,
       outcome.place,
@@ -424,4 +444,27 @@ export async function onGameComplete(c: Db, gameId: string, ownerId: string, sta
     ]);
   }
   await saveState(c, ownerId, s);
+}
+
+/** Signs one of the contract offers on the table. */
+export async function signOffer(pool: Pool, userId: string, offerId: string) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    let next: CareerState;
+    try {
+      next = signContract(s, offerId, tierMinLevels());
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message);
+    }
+    await saveState(c, userId, next);
+  });
+}
+
+/** Ends the contract early. */
+export async function endContract(pool: Pool, userId: string) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    if (!s.contract) throw new HttpError(409, 'No contract to end');
+    await saveState(c, userId, releaseContract(s));
+  });
 }

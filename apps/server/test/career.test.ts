@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { getEvent, xpForLevel, type ShotRecord } from '@pinaction/core';
+import { BALLS, getEvent, SPONSORS, STARTING_MONEY, xpForLevel, type ShotRecord } from '@pinaction/core';
 import { createTestApp } from './helpers';
 
 let t: Awaited<ReturnType<typeof createTestApp>>;
@@ -153,5 +153,46 @@ describe('career', () => {
     expect(c.entry).toBeNull();
     expect(c.recent[0]).toMatchObject({ eventId: ev.id, place: 1, prize: ev.prizes[0] });
     expect((await api('POST', '/api/career/entry/game', undefined, user)).statusCode).toBe(404);
+  });
+
+  it('contracts: offers once noticed, signing pays, the sponsor discounts their balls, and an event without their ball is a strike', async () => {
+    const user = 'sponsored@example.com';
+    expect((await api('POST', '/api/career', { styleId: 'tweener', hand: 'right' }, user)).statusCode).toBe(201);
+    expect((await career(user)).offers).toEqual([]); // not noticed yet
+    await t.pool.query(
+      `update careers set state = jsonb_set(state, '{level}', '3') where user_id = (select id from users where email = $1)`,
+      [user],
+    );
+    let c = await career(user);
+    expect(c.offers.length).toBeGreaterThanOrEqual(2);
+    const offer = c.offers[0];
+    expect((await api('POST', '/api/career/contract', { offerId: 'nope' }, user)).statusCode).toBe(409);
+    const signed = await api('POST', '/api/career/contract', { offerId: offer.id }, user);
+    expect(signed.statusCode, signed.body).toBe(200);
+    c = signed.json().career;
+    expect(c.state.contract).toMatchObject({ sponsorId: offer.sponsorId, eventsDone: 0 });
+    expect(c.state.money).toBe(STARTING_MONEY + offer.signingBonus);
+    expect(c.offers).toEqual([]);
+
+    // Their ball costs less.
+    const brand = SPONSORS.find((x) => x.id === offer.sponsorId)!.brand;
+    const ball = BALLS.find((b) => b.brand === brand && (b.price ?? 0) > 0 && (b.price ?? 0) <= c.state.money)!;
+    const before = c.state.money;
+    const bought = await api('POST', '/api/career/balls', { ballId: ball.id, layout: { pinToPapIn: 4.5, drillAngleDeg: 45 } }, user);
+    expect(bought.statusCode, bought.body).toBe(200);
+    expect(bought.json().career.state.money).toBe(before - Math.round(ball.price! * (1 - offer.discountPct / 100)));
+
+    // An event bowled with no throws of their ball: unpaid, a strike.
+    const ev = getEvent('league-night')!;
+    expect((await api('POST', '/api/career/entry', { eventId: ev.id }, user)).statusCode).toBe(201);
+    for (let g = 0; g < ev.games; g++)
+      await bowlGame((await api('POST', '/api/career/entry/game', undefined, user)).json().id, ninetyGame, user);
+    c = await career(user);
+    expect(c.state.contract).toMatchObject({ eventsDone: 1, strikes: 1, earned: offer.signingBonus });
+
+    const released = await api('POST', '/api/career/contract/release', {}, user);
+    expect(released.json().career.state.contract).toBeNull();
+    expect(released.json().career.state.contractHistory[0]).toMatchObject({ sponsorId: offer.sponsorId, outcome: 'released' });
+    expect((await api('POST', '/api/career/contract/release', {}, user)).statusCode).toBe(409);
   });
 });

@@ -13,6 +13,11 @@ import {
   invalidRelease,
   TIERS,
   MAX_LEVEL,
+  BRAND_SHARE,
+  contractAverage,
+  getSponsor,
+  shopPrice,
+  type ContractTerms,
   type Ladder,
   xpForLevel,
   type Attribute,
@@ -25,9 +30,10 @@ import { api, type Career as CareerData, type OwnedBall } from '../net/api';
 import { BallWall } from './BallWall';
 import { GritPicker, LayoutPicker } from './Equipment';
 import { ReleaseEditor } from './ReleaseEditor';
+import { settings, updateSettings } from '../settings';
 import { navigate } from './nav';
 
-type Tab = 'overview' | 'events' | 'bag' | 'shop';
+type Tab = 'overview' | 'events' | 'bag' | 'contract' | 'shop';
 
 /** Career hub. `onBowl` starts or continues the event game with the given server id. */
 export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData) => void }) {
@@ -85,7 +91,7 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
               })
             }
           >
-            Drill and buy for ${buying.ball.price ?? 0}
+            Drill and buy for ${shopPrice(career.state, buying.ball.id)}
           </button>
           <button onClick={() => setBuying(null)}>Back to the shop</button>
         </div>
@@ -98,9 +104,16 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
         title="Pro shop"
         note={`You have $${career.state.money}. Pick a ball, then choose its layout.`}
         action={{
-          label: (b) => `Buy for $${b.price ?? 0}`,
+          label: (b) => {
+            const p = shopPrice(career.state, b.id);
+            return p < (b.price ?? 0) ? `Buy for $${p} (sponsor price, was $${b.price})` : `Buy for $${p}`;
+          },
           disabled: (b) =>
-            career.arsenal.length >= 8 ? 'Your bag is full (8)' : (b.price ?? 0) > career.state.money ? `Needs $${b.price}` : null,
+            career.arsenal.length >= 8
+              ? 'Your bag is full (8)'
+              : shopPrice(career.state, b.id) > career.state.money
+                ? `Needs $${shopPrice(career.state, b.id)}`
+                : null,
           run: (b) => {
             setMessage(null);
             setBuying({ ball: b, layout: { ...DEFAULT_LAYOUT } });
@@ -133,9 +146,9 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
       </div>
       <LevelProgress state={s} />
       <div class="tabs" role="tablist">
-        {(['overview', 'events', 'bag'] as Tab[]).map((t) => (
+        {(['overview', 'events', 'bag', 'contract'] as Tab[]).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} class={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {{ overview: 'Bowler', events: 'Events', bag: 'Bag & pro shop', shop: '' }[t]}
+            {{ overview: 'Bowler', events: 'Events', bag: 'Bag & pro shop', contract: 'Sponsor', shop: '' }[t]}
           </button>
         ))}
       </div>
@@ -158,6 +171,15 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
       )}
       {tab === 'events' && (
         <Events career={career} onEnter={(id) => act(() => api.enterEvent(id), 'Entered! Bowl your first game when you are ready.')} />
+      )}
+      {tab === 'contract' && (
+        <Contracts
+          career={career}
+          onSign={(id) => act(() => api.signContract(id), 'Signed! Throw their ball in your events to get paid.')}
+          onRelease={() =>
+            window.confirm('End your contract? No more pay from this sponsor.') && act(() => api.releaseContract(), 'Contract ended.')
+          }
+        />
       )}
       {tab === 'bag' && (
         <Bag
@@ -460,6 +482,12 @@ function ActiveEvent({ career, onBowl, onWithdraw }: { career: CareerData; onBow
       <h3>
         {ev.name}: {qualifyingDone ? 'stepladder final' : `${ev.stepladder ? 'qualifying ' : ''}game ${e.gamesBowled + 1} of ${ev.games}`}
       </h3>
+      {career.state.contract && (
+        <p class="small contract-note">
+          🤝 {career.state.contract.title}: throw your {getSponsor(career.state.contract.sponsorId)?.brand} ball for your strike shots to
+          get paid.
+        </p>
+      )}
       {ev.stepladder && !qualifyingDone && <p class="muted small">A major: after qualifying, the top five bowl a stepladder final.</p>}
       {e.gamesBowled > 0 && (
         <p>
@@ -495,6 +523,120 @@ function ActiveEvent({ career, onBowl, onWithdraw }: { career: CareerData; onBow
       </div>
     </section>
   );
+}
+
+/** Sponsorship: the contract you have (and how it's going), offers, and past deals. */
+function Contracts({ career, onSign, onRelease }: { career: CareerData; onSign: (id: string) => void; onRelease: () => void }) {
+  const s = career.state;
+  const c = s.contract;
+  const offers = career.offers ?? [];
+  const wear = (kit: [string, string]) => updateSettings({ look: { ...settings.value.look, jersey: kit[0], accent: kit[1] } });
+  const terms = (t: ContractTerms) => (
+    <ul class="contract-terms small">
+      <li>
+        <b>${t.signingBonus}</b> to sign, <b>${t.perEvent}</b> an event for {t.events} events
+      </li>
+      <li>
+        Bonus: <b>${t.winBonus}</b> for a win, <b>${t.topThreeBonus}</b> for a top-3 finish
+      </li>
+      <li>
+        <b>{t.discountPct}% off</b> {getSponsor(t.sponsorId)?.brand} balls in the pro shop
+      </li>
+      <li>Target: a {t.goalAverage} average over the contract (for a renewal on better terms)</li>
+      <li>
+        The deal: throw their ball for at least {Math.round(BRAND_SHARE * 100)}% of your strike shots (spare balls don't count). Miss that
+        in an event and it isn't paid; twice, and the contract ends.
+      </li>
+    </ul>
+  );
+  return (
+    <section class="contracts">
+      {c ? (
+        <div class="challenge-card contract-card">
+          <div class="challenge-head">
+            <div>
+              <div class="ball-name">
+                <Kit sponsorId={c.sponsorId} /> {c.title}
+              </div>
+              <div class="muted small">
+                Event {Math.min(c.eventsDone + 1, c.events)} of {c.events} · earned ${c.earned}
+                {c.strikes ? ` · ${c.strikes} strike${c.strikes > 1 ? 's' : ''} (ball rule)` : ''}
+              </div>
+            </div>
+            <div class="challenge-best">
+              <div class="ball-price">{contractAverage(c) ?? '–'}</div>
+              <div class="muted small">avg (target {c.goalAverage})</div>
+            </div>
+          </div>
+          <div class="xp-bar" role="progressbar" aria-label="Contract progress" aria-valuenow={Math.round((100 * c.eventsDone) / c.events)}>
+            <div style={{ width: `${(100 * c.eventsDone) / c.events}%` }} />
+          </div>
+          {terms(c)}
+          <div class="challenge-actions">
+            <button onClick={() => wear(getSponsor(c.sponsorId)!.kit)}>Wear their colours</button>
+            <button class="danger" onClick={onRelease}>
+              End contract
+            </button>
+          </div>
+        </div>
+      ) : offers.length ? (
+        <>
+          <h3>Offers</h3>
+          <p class="muted small">Sponsors have noticed you. One contract at a time; new offers come after each event.</p>
+          <ul class="challenge-list">
+            {offers.map((o) => (
+              <li class="challenge-card" key={o.id}>
+                <div class="challenge-head">
+                  <div>
+                    <div class="ball-name">
+                      <Kit sponsorId={o.sponsorId} /> {o.title}
+                      {o.renewal && <span class="badge">renewal</span>}
+                    </div>
+                    <div class="muted small">{o.events} events</div>
+                  </div>
+                  <div class="challenge-best">
+                    <div class="ball-price">${o.perEvent}</div>
+                    <div class="muted small">an event</div>
+                  </div>
+                </div>
+                {terms(o)}
+                <button class="primary" onClick={() => onSign(o.id)}>
+                  Sign with {getSponsor(o.sponsorId)?.brand}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p class="muted">
+          No offers yet. Sponsors start calling at level 3, or once you've played two events. Win and bowl well for better deals.
+        </p>
+      )}
+      {!!s.contractHistory?.length && (
+        <>
+          <h3>Past contracts</h3>
+          <ul class="game-list">
+            {s.contractHistory.map((h, i) => (
+              <li class="member" key={i}>
+                <span>
+                  <Kit sponsorId={h.sponsorId} /> {h.title} · {h.events} event{h.events === 1 ? '' : 's'}
+                </span>
+                <span class="muted small">
+                  ${h.earned} · {h.outcome}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** A sponsor's colours, as a little badge. */
+function Kit({ sponsorId }: { sponsorId: string }) {
+  const kit = getSponsor(sponsorId)?.kit ?? ['#888888', '#ffffff'];
+  return <span class="kit" style={{ background: `linear-gradient(135deg, ${kit[0]} 50%, ${kit[1]} 50%)` }} aria-hidden="true" />;
 }
 
 /** The stepladder: each match, top to bottom, with the climber's path. */

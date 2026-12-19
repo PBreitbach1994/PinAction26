@@ -1768,3 +1768,23 @@ canvas.test-drive-lane {
   gap: 0.75rem;
   flex-wrap: wrap;
 }
+
+/* Career contracts */
+.kit {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border-radius: 3px;
+  vertical-align: -0.12em;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+.contract-terms {
+  margin: 0.5rem 0;
+  padding-left: 1.2em;
+}
+.contract-terms li {
+  margin: 0.15em 0;
+}
+.contract-note {
+  color: var(--accent, #3ee6e0);
+}

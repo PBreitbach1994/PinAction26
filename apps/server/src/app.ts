@@ -7,7 +7,7 @@ import { LiveRooms } from './live';
 import { inlineReplayer, type Replayer } from './replayer';
 import { onlineTodo } from './todo';
 import { notify, Push } from './push';
-import { joinLeagueSchema, pushSubscriptionSchema, pushEndpointSchema } from './schemas';
+import { joinLeagueSchema, signContractSchema, pushSubscriptionSchema, pushEndpointSchema } from './schemas';
 import { honorsAndStats, houseRecords } from './honors';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
@@ -268,6 +268,17 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post('/api/career/points', async (req) => {
     const user = await requireUser(req);
     await career.spend(opts.pool, user.id, spendSchema.parse(req.body));
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+
+  app.post('/api/career/contract', async (req) => {
+    const user = await requireUser(req);
+    await career.signOffer(opts.pool, user.id, signContractSchema.parse(req.body).offerId);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+  app.post('/api/career/contract/release', async (req) => {
+    const user = await requireUser(req);
+    await career.endContract(opts.pool, user.id);
     return career.getCareer(opts.pool, user.id, user.displayName);
   });
 

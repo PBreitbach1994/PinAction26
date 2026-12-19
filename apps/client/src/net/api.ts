@@ -3,6 +3,7 @@ import type {
   HonorId,
   Ladder,
   BowlerLook,
+  ContractTerms,
   BowlerStyle,
   CareerState,
   Layout,
@@ -52,6 +53,8 @@ export interface Career {
     ladder?: Ladder | null;
   } | null;
   events: { id: string; blockedBy: string | null }[];
+  /** Sponsorship offers on the table. */
+  offers?: ContractTerms[];
   recent: { eventId: string; place: number | null; prize: number | null; xp: number | null }[];
 }
 export type { Attributes };
@@ -394,6 +397,8 @@ export const api = {
     request<{ career: Career }>('POST', '/api/career', { styleId, hand }).then((r) => r.career),
   setCareerRelease: (release: Release | null) =>
     request<{ career: Career }>('PUT', '/api/career/release', { release }).then((r) => r.career),
+  signContract: (offerId: string) => request<{ career: Career }>('POST', '/api/career/contract', { offerId }).then((r) => r.career),
+  releaseContract: () => request<{ career: Career }>('POST', '/api/career/contract/release', {}).then((r) => r.career),
   spendPoints: (points: Partial<Record<'accuracy' | 'power' | 'revs' | 'control', number>>) =>
     request<{ career: Career }>('POST', '/api/career/points', points).then((r) => r.career),
   buyBall: (ballId: string, layout: Layout, grit?: number) =>

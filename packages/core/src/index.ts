@@ -28,3 +28,4 @@ export * from './wear';
 export * from './spare';
 export * from './testDrive';
 export * from './look';
+export * from './contracts';

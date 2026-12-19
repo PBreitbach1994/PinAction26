@@ -199,3 +199,41 @@ test('career progress and a major: level progress, the career path, and a stepla
   await expect(page.locator('.ladder .ladder-match').last()).toContainText('Title match');
   await expect(page.getByRole('button', { name: /Bowl your stepladder match v / })).toBeVisible();
 });
+
+test('career contracts: offers once noticed, sign one, wear their colours, and their balls cost less', async ({ page }) => {
+  const user = `sponsor-${Math.random().toString(36).slice(2, 8)}@test.local`;
+  const errors = await openGame(page, { user });
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('button', { name: 'Start career' }).click();
+  await page.getByRole('tab', { name: 'Sponsor' }).click();
+  await expect(page.locator('.contracts')).toContainText('No offers yet');
+
+  const db = new pg.Client({
+    connectionString: (process.env.TEST_DATABASE_URL ?? 'postgres://pinaction:test@localhost:5432/postgres').replace(
+      /\/[^/]*$/,
+      '/pinaction_e2e',
+    ),
+  });
+  await db.connect();
+  await db.query(`update careers set state = jsonb_set(state, '{level}', '3') where user_id = (select id from users where email = $1)`, [
+    user,
+  ]);
+  await db.end();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('tab', { name: 'Sponsor' }).click();
+  const sign = page.getByRole('button', { name: /^Sign with / }).first();
+  const brand = ((await sign.textContent()) ?? '').replace('Sign with ', '');
+  await sign.click();
+  await expect(page.getByText('Signed!')).toBeVisible();
+  await expect(page.locator('.contract-card')).toContainText(`${brand}`);
+  await expect(page.locator('.contract-card')).toContainText('Event 1 of');
+  await page.getByRole('button', { name: 'Wear their colours' }).click();
+
+  await page.getByRole('tab', { name: 'Bag & pro shop' }).click();
+  await page.getByRole('button', { name: 'Visit the pro shop' }).click();
+  await page.getByLabel('Brand').selectOption(brand);
+  await page.locator('.ball-card-head').first().click();
+  await expect(page.getByRole('button', { name: /sponsor price, was \$/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
