@@ -6,6 +6,8 @@ import {
   careerBowler,
   EVENTS,
   eventOutcome,
+  gamesStillToBowl,
+  stepladderFinal,
   applyEventOutcome,
   getEvent,
   makeOpponents,
@@ -122,5 +124,62 @@ describe('events', () => {
     expect(table).toHaveLength(ev.field + 1);
     expect(table.every((r) => r.games.length === 1)).toBe(true);
     expect(table.map((r) => r.total)).toEqual([...table.map((r) => r.total)].sort((a, b) => b - a));
+  });
+});
+
+describe('majors: a stepladder final for the top five', () => {
+  const ev = getEvent('state-champs')!;
+  const huge = Array(ev.games).fill(300);
+  const poor = Array(ev.games).fill(90);
+  it('the top qualifier waits for the title match; the ladder below is bowled by the opponents', () => {
+    const ladder = stepladderFinal(ev, 42, huge, [])!;
+    expect(ladder.matches.map((m) => m.name)).toEqual(['Match 1', 'Match 2', 'Match 3', 'Title match']);
+    // Matches 1-3 are between opponents and already decided; the player meets the climber in the title match.
+    expect(ladder.matches.slice(0, 3).every((m) => m.winner)).toBe(true);
+    expect(ladder.matches[3]).toMatchObject({ b: { isPlayer: true, seed: 1 }, winner: null });
+    expect(ladder).toMatchObject({ playerToBowl: true, done: false, playerPlace: null });
+    expect(ladder.nextOpponent).toBe(ladder.matches[3].a!.name);
+    // Deterministic.
+    expect(stepladderFinal(ev, 42, huge, [])).toEqual(ladder);
+  });
+
+  it('winning the title match makes the player champion (1st and the top prize); losing it is 2nd', () => {
+    const won = stepladderFinal(ev, 42, huge, [300])!;
+    expect(won).toMatchObject({ done: true, playerPlace: 1, champion: 'You', playerToBowl: false });
+    expect(eventOutcome(ev, 42, [...huge, 300])).toMatchObject({ place: 1, prize: ev.prizes[0] });
+    const lost = stepladderFinal(ev, 42, huge, [0])!;
+    expect(lost.playerPlace).toBe(2);
+    expect(eventOutcome(ev, 42, [...huge, 0])).toMatchObject({ place: 2, prize: ev.prizes[1] });
+  });
+
+  it('the 5th qualifier climbs one match at a time, and is out (5th) if they lose match 1', () => {
+    // Find a seed where these qualifying scores land the player 5th.
+    let seed = 1;
+    let ladder = null;
+    const mid = Array(ev.games).fill(222);
+    for (; seed < 500; seed++) {
+      ladder = stepladderFinal(ev, seed, mid, []);
+      if (ladder?.matches[0].a?.isPlayer) break;
+    }
+    expect(ladder!.matches[0].a).toMatchObject({ isPlayer: true, seed: 5 });
+    expect(ladder!.playerToBowl).toBe(true);
+    expect(stepladderFinal(ev, seed, mid, [0])!.playerPlace).toBe(5);
+    expect(() => eventOutcome(ev, seed, mid)).toThrow(/still to bowl/);
+    expect(gamesStillToBowl(ev, seed, mid)).toBe(1);
+    // A win moves them up to match 2, against the 3rd qualifier.
+    const climbing = stepladderFinal(ev, seed, mid, [300])!;
+    expect(climbing.matches[0].winner).toBe('a');
+    expect(climbing.matches[1]).toMatchObject({ a: { isPlayer: true }, b: { seed: 3 }, winner: null });
+    expect(climbing.playerToBowl).toBe(true);
+    // Four wins: champion from 5th.
+    expect(eventOutcome(ev, seed, [...mid, 300, 300, 300, 300]).place).toBe(1);
+  });
+
+  it('outside the top five there is no ladder: the qualifying place stands', () => {
+    expect(stepladderFinal(ev, 42, poor, [])).toBeNull();
+    expect(gamesStillToBowl(ev, 42, poor)).toBe(0);
+    expect(eventOutcome(ev, 42, poor).place).toBeGreaterThan(5);
+    // Smaller events have no ladder at all.
+    expect(stepladderFinal(getEvent('league-night')!, 42, Array(3).fill(300), [])).toBeNull();
   });
 });

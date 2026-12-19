@@ -1650,3 +1650,62 @@ canvas.test-drive-lane {
   color: var(--accent, #3ee6e0);
   font-weight: 700;
 }
+
+/* Career progress */
+.level-progress .level-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+.career-path .path {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 1rem;
+}
+.career-path .path li {
+  display: grid;
+  grid-template-columns: 1.6em 1fr;
+  column-gap: 0.4rem;
+  padding: 0.35rem 0;
+  border-left: 2px solid rgba(255, 255, 255, 0.12);
+  padding-left: 0.5rem;
+}
+.career-path .path li > .muted {
+  grid-column: 2;
+}
+.career-path .path li.open {
+  border-left-color: var(--accent, #3ee6e0);
+}
+.career-path .path li.locked {
+  opacity: 0.55;
+}
+.career-path .path li.current .path-name {
+  font-weight: 700;
+}
+.career-path .badge {
+  margin-left: 0.5em;
+}
+/* Career stepladder */
+.ladder {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0.75rem;
+}
+.ladder-match {
+  display: grid;
+  grid-template-columns: 6.5em 1fr auto 1fr;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.ladder-side.won b {
+  color: var(--accent, #3ee6e0);
+}
+.ladder-side.me {
+  font-weight: 700;
+}

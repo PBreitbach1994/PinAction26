@@ -122,4 +122,36 @@ describe('career', () => {
     ).toBe(400);
     expect((await api('POST', '/api/career/points', { luck: 5 })).statusCode).toBe(400);
   });
+
+  it('a major: after qualifying, the top five bowl a stepladder; the ladder decides the place and the prize', async () => {
+    const user = 'major@example.com';
+    expect((await api('POST', '/api/career', { styleId: 'tweener', hand: 'right' }, user)).statusCode).toBe(201);
+    // Jump ahead: level 7 with money for the entry.
+    await t.pool.query(
+      `update careers set state = jsonb_set(jsonb_set(state, '{level}', '7'), '{money}', '5000') where user_id = (select id from users where email = $1)`,
+      [user],
+    );
+    const ev = getEvent('state-champs')!;
+    expect((await api('POST', '/api/career/entry', { eventId: ev.id }, user)).statusCode).toBe(201);
+    // Perfect qualifying: top seed, waiting for the title match.
+    for (let g = 0; g < ev.games; g++) {
+      const res = await api('POST', '/api/career/entry/game', undefined, user);
+      expect(res.statusCode, res.body).toBe(201);
+      await bowlGame(res.json().id, Array(12).fill(STRIKE), user);
+    }
+    let c = await career(user);
+    expect(c.entry).toMatchObject({ gamesBowled: ev.games, stillToBowl: 1 });
+    expect(c.entry.ladder.matches.map((m: { name: string }) => m.name)).toEqual(['Match 1', 'Match 2', 'Match 3', 'Title match']);
+    expect(c.entry.ladder.matches[3].b).toMatchObject({ isPlayer: true, seed: 1, name: c.entry.standings[0].name });
+    expect(c.entry.ladder.playerToBowl).toBe(true);
+
+    // The title match: a perfect game wins it.
+    const final = await api('POST', '/api/career/entry/game', undefined, user);
+    expect(final.statusCode, final.body).toBe(201);
+    await bowlGame(final.json().id, Array(12).fill(STRIKE), user);
+    c = await career(user);
+    expect(c.entry).toBeNull();
+    expect(c.recent[0]).toMatchObject({ eventId: ev.id, place: 1, prize: ev.prizes[0] });
+    expect((await api('POST', '/api/career/entry/game', undefined, user)).statusCode).toBe(404);
+  });
 });

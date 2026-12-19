@@ -1,6 +1,7 @@
 import type {
   Attributes,
   HonorId,
+  Ladder,
   BowlerStyle,
   CareerState,
   Layout,
@@ -39,7 +40,16 @@ export interface Career {
   state: CareerState;
   bowler: BowlerStyle & { meterFallTime: number };
   arsenal: OwnedBall[];
-  entry: { id: string; eventId: string; gamesBowled: number; gameInProgress: string | null; standings: Standing[] } | null;
+  entry: {
+    id: string;
+    eventId: string;
+    gamesBowled: number;
+    gameInProgress: string | null;
+    standings: Standing[];
+    /** Games the player can bowl now: qualifying, then (majors, top five) their next stepladder match. */
+    stillToBowl?: number;
+    ladder?: Ladder | null;
+  } | null;
   events: { id: string; blockedBy: string | null }[];
   recent: { eventId: string; place: number | null; prize: number | null; xp: number | null }[];
 }

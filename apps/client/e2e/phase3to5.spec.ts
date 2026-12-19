@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { bowl, openGame, SLOW } from './helpers';
+import pg from 'pg';
 
 test('the ball wall shows real balls with their published specs', async ({ page }) => {
   await openGame(page);
@@ -152,4 +153,49 @@ test('test drive: compare balls on the same shot, in a worker, with a top-down p
   await page.getByLabel('Test drive oil pattern').selectOption({ index: 3 });
   await expect(page.locator('.test-drive-table tbody tr')).toHaveCount(2, { timeout: SLOW ? 120_000 : 30_000 });
   expect(errors).toEqual([]);
+});
+
+test('career progress and a major: level progress, the career path, and a stepladder final after qualifying', async ({ page }) => {
+  test.slow();
+  const user = `major-${Math.random().toString(36).slice(2, 8)}@test.local`;
+  await openGame(page, { user });
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('button', { name: 'Start career' }).click();
+  await expect(page.locator('.level-progress')).toContainText(/Level 1.*to level 2/);
+  await expect(page.locator('.career-path li.current')).toContainText('Local League');
+  await expect(page.locator('.career-path')).toContainText('Next: City Open at level 3');
+
+  // Jump ahead to level 7 (the database directly: playing there would take hours).
+  const db = new pg.Client({
+    connectionString: (process.env.TEST_DATABASE_URL ?? 'postgres://pinaction:test@localhost:5432/postgres').replace(
+      /\/[^/]*$/,
+      '/pinaction_e2e',
+    ),
+  });
+  await db.connect();
+  await db.query(
+    `update careers set state = jsonb_set(jsonb_set(state, '{level}', '7'), '{money}', '5000') where user_id = (select id from users where email = $1)`,
+    [user],
+  );
+  await db.end();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: /Career/ }).click();
+  await expect(page.locator('.career-path li.current')).toContainText('State Championship');
+
+  await page.getByRole('tab', { name: 'Events' }).click();
+  await page.locator('.challenge-card', { hasText: 'State Championships' }).getByRole('button', { name: /Enter/ }).click();
+  await expect(page.locator('.active-event')).toContainText('qualifying game 1 of 4');
+  // Four perfect qualifying games (saved through the API to keep the test quick).
+  const strike = { standing: [], placements: [], gutter: false, track: [] };
+  for (let g = 0; g < 4; g++) {
+    const id = (await (await page.request.post('/api/career/entry/game')).json()).id;
+    for (let seq = 0; seq < 12; seq++)
+      expect((await page.request.post(`/api/games/${id}/rolls`, { data: { seq, record: strike } })).ok()).toBe(true);
+  }
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: /Career/ }).click();
+  await expect(page.locator('.active-event')).toContainText('stepladder final');
+  await expect(page.locator('.ladder .ladder-match')).toHaveCount(4);
+  await expect(page.locator('.ladder .ladder-match').last()).toContainText('Title match');
+  await expect(page.getByRole('button', { name: /Bowl your stepladder match v / })).toBeVisible();
 });

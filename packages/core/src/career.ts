@@ -25,6 +25,8 @@ export const ATTRIBUTE_MIN = 20;
 export const ATTRIBUTE_MAX = 99;
 export const STARTING_ATTRIBUTES: Attributes = { accuracy: 35, power: 35, revs: 35, control: 35 };
 export const POINTS_PER_LEVEL = 3;
+/** The highest level a bowler can reach. */
+export const MAX_LEVEL = 60;
 export const STARTING_MONEY = 150;
 
 export interface CareerState {
@@ -82,7 +84,7 @@ export function addXp(state: CareerState, xp: number): { state: CareerState; lev
   const s = { ...state, attributes: { ...state.attributes } };
   s.xp += Math.max(0, Math.floor(xp));
   let gained = 0;
-  while (s.level < 60 && s.xp >= xpForLevel(s.level)) {
+  while (s.level < MAX_LEVEL && s.xp >= xpForLevel(s.level)) {
     s.xp -= xpForLevel(s.level);
     s.level++;
     s.unspentPoints += POINTS_PER_LEVEL;
@@ -269,6 +271,8 @@ export interface EventDef {
   opponentAverage: [number, number];
   /** Bowler level needed to enter. */
   minLevel: number;
+  /** A major: after qualifying, the top five bowl a stepladder final for the places. */
+  stepladder?: boolean;
 }
 
 export const TIERS = ['Local League', 'City Open', 'State Championship', 'Regional Tour', 'National Tour', 'PinAction Pro Tour'];
@@ -338,6 +342,7 @@ export const EVENTS: EventDef[] = [
     field: 23,
     opponentAverage: [180, 215],
     minLevel: 7,
+    stepladder: true,
   },
   {
     id: 'regional-long',
@@ -351,6 +356,7 @@ export const EVENTS: EventDef[] = [
     field: 31,
     opponentAverage: [190, 225],
     minLevel: 11,
+    stepladder: true,
   },
   {
     id: 'national-masters',
@@ -364,6 +370,7 @@ export const EVENTS: EventDef[] = [
     field: 47,
     opponentAverage: [200, 232],
     minLevel: 16,
+    stepladder: true,
   },
   {
     id: 'pro-tour-final',
@@ -377,6 +384,7 @@ export const EVENTS: EventDef[] = [
     field: 63,
     opponentAverage: [210, 240],
     minLevel: 22,
+    stepladder: true,
   },
 ];
 
@@ -429,11 +437,132 @@ export interface EventOutcome {
   xp: number;
 }
 
-/** Final place, prize and bonus XP once all games are bowled. */
+// ---------------------------------------------------------------------------
+// Majors: a stepladder final for the top five qualifiers.
+// ---------------------------------------------------------------------------
+
+export const LADDER_SIZE = 5;
+
+export interface LadderSide {
+  name: string;
+  /** Qualifying position (1 = top qualifier). */
+  seed: number;
+  isPlayer: boolean;
+  /** The match score, once bowled (an opponent's shows once the player has bowled theirs). */
+  score: number | null;
+}
+
+export interface LadderMatch {
+  round: number;
+  name: string;
+  /** The climber (winner of the match before; seed 5 in match 1). */
+  a: LadderSide | null;
+  /** The seed waiting at this step. */
+  b: LadderSide;
+  winner: 'a' | 'b' | null;
+}
+
+export interface Ladder {
+  matches: LadderMatch[];
+  /** The player has a match to bowl now. */
+  playerToBowl: boolean;
+  /** Who the player meets next (when `playerToBowl`). */
+  nextOpponent: string | null;
+  /** Every match is decided. */
+  done: boolean;
+  /** The player's final place, once it is known (they lost, or the ladder is done). */
+  playerPlace: number | null;
+  /** The champion's name, when done. */
+  champion: string | null;
+}
+
+/**
+ * The stepladder after qualifying (`qualifying` = the player's qualifying
+ * games, all bowled) and with the player's ladder games so far. Opponents'
+ * ladder games are simulated from their averages, deterministically from
+ * the entry seed. Ties go to the higher seed. Places: losing match 1 is 5th,
+ * match 2 is 4th, then 3rd, the title match loser 2nd.
+ *
+ * Returns null if the player didn't make the top five (or the event isn't a
+ * major).
+ */
+export function stepladderFinal(ev: EventDef, seed: number, qualifying: number[], ladderGames: number[]): Ladder | null {
+  if (!ev.stepladder || qualifying.length !== ev.games) return null;
+  const table = standings(ev, seed, 'You', qualifying);
+  const averages = new Map(opponentScores(ev, seed).map(({ opponent }) => [opponent.name, opponent.average]));
+  const top = table.slice(0, LADDER_SIZE);
+  const playerSeed = top.findIndex((r) => r.isPlayer) + 1;
+  if (!playerSeed) return null;
+  const k = top.length;
+  const rounds = k - 1;
+  const sideOf = (s: number): LadderSide => ({ name: top[s - 1].name, seed: s, isPlayer: top[s - 1].isPlayer, score: null });
+  const matches: LadderMatch[] = [];
+  let climber: LadderSide | null = sideOf(k);
+  let used = 0; // the player's ladder games used so far
+  let playerToBowl = false;
+  let nextOpponent: string | null = null;
+  let playerPlace: number | null = null;
+  for (let r = 1; r <= rounds; r++) {
+    const b = sideOf(k - r);
+    const name = r === rounds ? 'Title match' : `Match ${r}`;
+    if (!climber) {
+      matches.push({ round: r, name, a: null, b, winner: null });
+      continue;
+    }
+    const a: LadderSide = { ...climber, score: null };
+    const playerIn = a.isPlayer || b.isPlayer;
+    const sim = (side: LadderSide) =>
+      totalScore(
+        simulateGame(averages.get(side.name) ?? ev.opponentAverage[0], seededRandom(hashSeed(`${seed}:ladder:${r}:${side.name}`))),
+      );
+    if (playerIn && used >= ladderGames.length) {
+      // Waiting for the player to bowl this one.
+      playerToBowl = true;
+      nextOpponent = a.isPlayer ? b.name : a.name;
+      matches.push({ round: r, name, a, b, winner: null });
+      climber = null;
+      continue;
+    }
+    for (const side of [a, b]) side.score = side.isPlayer ? ladderGames[used] : sim(side);
+    if (playerIn) used++;
+    const winner = a.score! > b.score! ? 'a' : a.score! < b.score! ? 'b' : a.seed < b.seed ? 'a' : 'b';
+    matches.push({ round: r, name, a, b, winner });
+    const loser = winner === 'a' ? b : a;
+    if (loser.isPlayer) playerPlace = k - r + 1;
+    climber = winner === 'a' ? a : b;
+    if (r === rounds && climber.isPlayer) playerPlace = 1;
+  }
+  const done = matches.every((m) => m.winner);
+  const last = matches[matches.length - 1];
+  return {
+    matches,
+    playerToBowl,
+    nextOpponent,
+    done,
+    playerPlace,
+    champion: done ? (last.winner === 'a' ? last.a! : last.b).name : null,
+  };
+}
+
+/** How many games the player can still bowl in this entry (qualifying, then any ladder matches). */
+export function gamesStillToBowl(ev: EventDef, seed: number, games: number[]): number {
+  if (games.length < ev.games) return ev.games - games.length;
+  const ladder = stepladderFinal(ev, seed, games.slice(0, ev.games), games.slice(ev.games));
+  return ladder?.playerToBowl ? 1 : 0;
+}
+
+/**
+ * Final place, prize and bonus XP once the player has bowled everything:
+ * the qualifying games, and in a major, their stepladder matches (if they
+ * made the top five).
+ */
 export function eventOutcome(ev: EventDef, seed: number, playerGames: number[]): EventOutcome {
-  if (playerGames.length !== ev.games) throw new Error(`The event has ${ev.games} games`);
-  const table = standings(ev, seed, 'You', playerGames);
-  const place = table.findIndex((r) => r.isPlayer) + 1;
+  if (playerGames.length < ev.games) throw new Error(`The event has ${ev.games} games`);
+  const table = standings(ev, seed, 'You', playerGames.slice(0, ev.games));
+  const ladder = stepladderFinal(ev, seed, playerGames.slice(0, ev.games), playerGames.slice(ev.games));
+  if (ladder?.playerToBowl) throw new Error('The stepladder match is still to bowl');
+  if (!ladder && playerGames.length !== ev.games) throw new Error(`The event has ${ev.games} games`);
+  const place = ladder?.playerPlace ?? table.findIndex((r) => r.isPlayer) + 1;
   const prize = ev.prizes[place - 1] ?? 0;
   // Bonus XP for placing well, scaled by tier.
   const xp = Math.round((40 + ev.tier * 30) * (place === 1 ? 3 : place <= ev.prizes.length ? 1.6 : 1));

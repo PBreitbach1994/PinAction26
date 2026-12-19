@@ -12,6 +12,8 @@ import {
   getOilPattern,
   invalidRelease,
   TIERS,
+  MAX_LEVEL,
+  type Ladder,
   xpForLevel,
   type Attribute,
   type BallSpec,
@@ -124,14 +126,12 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
         <div>
           <h2>{a.user.displayName}</h2>
           <div class="muted">
-            Level {s.level} {BOWLER_STYLES.find((x) => x.id === s.styleId)?.name} · {s.hand}-handed · {TIERS[s.bestTier]}
+            Level {s.level} {BOWLER_STYLES.find((x) => x.id === s.styleId)?.name} · {s.hand}-handed · {currentTier(s.level)}
           </div>
         </div>
         <div class="money">${s.money}</div>
       </div>
-      <div class="xp-bar" title={`${s.xp} / ${xpForLevel(s.level)} XP`}>
-        <div style={{ width: `${Math.min(100, (s.xp / xpForLevel(s.level)) * 100)}%` }} />
-      </div>
+      <LevelProgress state={s} />
       <div class="tabs" role="tablist">
         {(['overview', 'events', 'bag'] as Tab[]).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} class={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
@@ -212,6 +212,84 @@ function StartCareer({ onStart }: { onStart: (styleId: string, hand: 'right' | '
   );
 }
 
+/** Where the bowler is: XP to the next level, and the tiers unlocked so far. */
+function LevelProgress({ state: s }: { state: CareerData['state'] }) {
+  const need = xpForLevel(s.level);
+  const maxed = s.level >= MAX_LEVEL;
+  return (
+    <div class="level-progress">
+      <div class="level-line">
+        <b>Level {s.level}</b>
+        <span class="muted small">
+          {maxed
+            ? 'Top level'
+            : `${s.xp.toLocaleString()} / ${need.toLocaleString()} XP · ${(need - s.xp).toLocaleString()} to level ${s.level + 1}`}
+        </span>
+      </div>
+      <div
+        class="xp-bar"
+        role="progressbar"
+        aria-label="Progress to the next level"
+        aria-valuenow={maxed ? 100 : Math.floor((100 * s.xp) / need)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <div style={{ width: `${maxed ? 100 : Math.min(100, (s.xp / need) * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** The level each tier opens at (its first event). */
+function tierUnlocks(): { tier: string; level: number }[] {
+  return TIERS.map((tier, t) => ({ tier, level: Math.min(...EVENTS.filter((e) => e.tier === t).map((e) => e.minLevel)) }));
+}
+
+/** The highest tier this level has opened. */
+function currentTier(level: number): string {
+  return [...tierUnlocks()].reverse().find((t) => level >= t.level)?.tier ?? TIERS[0];
+}
+
+/** The road from league night to the Pro Tour: done, current and locked tiers. */
+function CareerPath({ career }: { career: CareerData }) {
+  const s = career.state;
+  const tiers = tierUnlocks();
+  const next = tiers.find((t) => t.level > s.level);
+  const wins = (t: number) => career.recent.filter((r) => r.place === 1 && getEvent(r.eventId)?.tier === t).length;
+  return (
+    <section class="career-path">
+      <h3>Career path</h3>
+      <p class="muted small">
+        {next
+          ? `Next: ${next.tier} at level ${next.level} (${next.level - s.level} level${next.level - s.level === 1 ? '' : 's'} to go).`
+          : 'Every tier is open: the Pro Tour awaits.'}{' '}
+        {s.eventsPlayed} event{s.eventsPlayed === 1 ? '' : 's'} played, {s.eventsWon} won.
+      </p>
+      <ol class="path">
+        {tiers.map((t, i) => {
+          const open = s.level >= t.level;
+          const current = open && (i === tiers.length - 1 || s.level < tiers[i + 1].level);
+          const w = wins(i);
+          return (
+            <li key={t.tier} class={`${open ? 'open' : 'locked'}${current ? ' current' : ''}`}>
+              <span class="path-dot">{open ? (current ? '●' : '✓') : '🔒'}</span>
+              <span class="path-name">
+                {t.tier}
+                {current && <span class="badge">you are here</span>}
+              </span>
+              <span class="muted small">
+                {open ? `from level ${t.level}` : `level ${t.level}`}
+                {w ? ` · ${w} recent win${w > 1 ? 's' : ''}` : ''}
+                {EVENTS.some((e) => e.tier === i && e.stepladder) ? ' · stepladder finals' : ''}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 function Overview({
   career,
   onSpend,
@@ -230,6 +308,7 @@ function Overview({
   const left = s.unspentPoints - planned;
   return (
     <section>
+      <CareerPath career={career} />
       <h3>Attributes</h3>
       {s.unspentPoints > 0 && (
         <p class="ok">
@@ -373,16 +452,22 @@ function ActiveEvent({ career, onBowl, onWithdraw }: { career: CareerData; onBow
   const e = career.entry!;
   const ev = getEvent(e.eventId)!;
   const place = e.standings.findIndex((r) => r.isPlayer) + 1;
+  const qualifyingDone = e.gamesBowled >= ev.games;
+  const ladder = e.ladder;
+  const canBowl = e.gameInProgress || (e.stillToBowl ?? ev.games - e.gamesBowled) > 0;
   return (
     <section class="active-event">
       <h3>
-        {ev.name}: game {Math.min(e.gamesBowled + 1, ev.games)} of {ev.games}
+        {ev.name}: {qualifyingDone ? 'stepladder final' : `${ev.stepladder ? 'qualifying ' : ''}game ${e.gamesBowled + 1} of ${ev.games}`}
       </h3>
+      {ev.stepladder && !qualifyingDone && <p class="muted small">A major: after qualifying, the top five bowl a stepladder final.</p>}
       {e.gamesBowled > 0 && (
         <p>
-          You are <b>{ordinal(place)}</b> of {e.standings.length} after {e.gamesBowled} game{e.gamesBowled > 1 ? 's' : ''}.
+          You {qualifyingDone ? 'qualified' : 'are'} <b>{ordinal(place)}</b> of {e.standings.length}
+          {qualifyingDone ? '' : ` after ${e.gamesBowled} game${e.gamesBowled > 1 ? 's' : ''}`}.
         </p>
       )}
+      {ladder && <LadderView ladder={ladder} />}
       <ol class="leaderboard standings">
         {e.standings.slice(0, 8).map((r, i) => (
           <li key={i} class={r.isPlayer ? 'me' : ''}>
@@ -395,14 +480,45 @@ function ActiveEvent({ career, onBowl, onWithdraw }: { career: CareerData; onBow
         ))}
       </ol>
       <div class="challenge-actions">
-        <button class="primary big" onClick={onBowl}>
-          {e.gameInProgress ? 'Continue game' : `Bowl game ${e.gamesBowled + 1}`}
-        </button>
+        {canBowl && (
+          <button class="primary big" onClick={onBowl}>
+            {e.gameInProgress
+              ? 'Continue game'
+              : qualifyingDone && ladder?.nextOpponent
+                ? `Bowl your stepladder match v ${ladder.nextOpponent}`
+                : `Bowl game ${e.gamesBowled + 1}`}
+          </button>
+        )}
         <button class="danger" onClick={onWithdraw}>
           Withdraw
         </button>
       </div>
     </section>
+  );
+}
+
+/** The stepladder: each match, top to bottom, with the climber's path. */
+function LadderView({ ladder }: { ladder: Ladder }) {
+  const side = (x: Ladder['matches'][number]['b'] | null, won: boolean) =>
+    x ? (
+      <span class={`ladder-side${x.isPlayer ? ' me' : ''}${won ? ' won' : ''}`}>
+        <span class="muted small">#{x.seed}</span> {x.name} <b>{x.score ?? ''}</b>
+      </span>
+    ) : (
+      <span class="ladder-side muted">winner of the match before</span>
+    );
+  return (
+    <div class="ladder" aria-label="Stepladder final">
+      {ladder.matches.map((m) => (
+        <div class="ladder-match" key={m.round}>
+          <div class="ladder-name">{m.name}</div>
+          {side(m.a, m.winner === 'a')}
+          <span class="muted small">v</span>
+          {side(m.b, m.winner === 'b')}
+        </div>
+      ))}
+      {ladder.champion && <p class="champion">🏆 {ladder.champion} wins!</p>}
+    </div>
   );
 }
 

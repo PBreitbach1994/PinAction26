@@ -10,6 +10,8 @@ import {
   careerBowler,
   DEFAULT_LAYOUT,
   eventOutcome,
+  gamesStillToBowl,
+  stepladderFinal,
   EVENTS,
   getBall,
   getEvent,
@@ -117,12 +119,26 @@ async function activeEntry(db: Db, userId: string, playerName: string) {
     )
   ).rows;
   const scores = games.filter((g) => g.status === 'complete').map((g) => g.score!);
+  const seed = Number(e.seed);
+  const qualifying = scores.slice(0, ev.games);
+  const ladder = stepladderFinal(ev, seed, qualifying, scores.slice(ev.games));
   return {
     id: e.id,
     eventId: e.event_id,
     gamesBowled: scores.length,
     gameInProgress: games.find((g) => g.status === 'in_progress')?.id ?? null,
-    standings: standings(ev, Number(e.seed), playerName, scores),
+    /** Qualifying standings (in a major, the top five go on to the stepladder). */
+    standings: standings(ev, seed, playerName, qualifying),
+    stillToBowl: gamesStillToBowl(ev, seed, scores),
+    ladder: ladder && {
+      ...ladder,
+      matches: ladder.matches.map((m) => ({
+        ...m,
+        a: m.a && { ...m.a, name: m.a.isPlayer ? playerName : m.a.name },
+        b: { ...m.b, name: m.b.isPlayer ? playerName : m.b.name },
+      })),
+      champion: ladder.champion === 'You' ? playerName : ladder.champion,
+    },
   };
 }
 
@@ -333,18 +349,24 @@ export async function withdraw(pool: Pool, userId: string) {
 export async function startEventGame(pool: Pool, userId: string, playerName: string) {
   return transaction(pool, async (c) => {
     const s = await requireState(c, userId, true);
-    const { rows } = await c.query<{ id: string; event_id: string }>(
-      `select id, event_id from career_entries where user_id = $1 and status = 'active' for update`,
+    const { rows } = await c.query<{ id: string; event_id: string; seed: string }>(
+      `select id, event_id, seed from career_entries where user_id = $1 and status = 'active' for update`,
       [userId],
     );
     const entry = rows[0];
     if (!entry) throw new HttpError(404, 'Enter an event first');
     const ev = getEvent(entry.event_id)!;
     const games = (
-      await c.query<{ status: string }>(`select status from games where career_entry_id = $1 and status <> 'abandoned'`, [entry.id])
+      await c.query<{ status: string; score: number | null }>(
+        `select g.status, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+          where g.career_entry_id = $1 and g.status <> 'abandoned' order by g.created_at`,
+        [entry.id],
+      )
     ).rows;
     if (games.some((g) => g.status === 'in_progress')) throw new HttpError(409, 'Finish the game in progress first');
-    if (games.length >= ev.games) throw new HttpError(409, 'All games of this event are bowled');
+    // Qualifying games, then (in a major, for the top five) one stepladder match at a time.
+    const bowled = games.filter((g) => g.status === 'complete').map((g) => g.score!);
+    if (!gamesStillToBowl(ev, Number(entry.seed), bowled)) throw new HttpError(409, 'All games of this event are bowled');
     const owned = await arsenal(c, userId);
     const { rows: g } = await c.query<{ id: string }>(
       `insert into games (owner_id, pattern_id, career_entry_id) values ($1, $2, $3) returning id`,
@@ -391,7 +413,7 @@ export async function onGameComplete(c: Db, gameId: string, ownerId: string, sta
       [entryId],
     )
   ).rows.map((r) => r.score);
-  if (entry.status === 'active' && scores.length === ev.games) {
+  if (entry.status === 'active' && scores.length >= ev.games && !gamesStillToBowl(ev, Number(entry.seed), scores)) {
     const outcome = eventOutcome(ev, Number(entry.seed), scores);
     s = addXp(applyEventOutcome(s, ev, outcome), outcome.xp).state;
     await c.query(`update career_entries set status = 'finished', finished_at = now(), place = $2, prize = $3, xp = $4 where id = $1`, [
