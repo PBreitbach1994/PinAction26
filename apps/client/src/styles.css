@@ -1709,3 +1709,62 @@ canvas.test-drive-lane {
 .ladder-side.me {
   font-weight: 700;
 }
+
+/* My bowler (look editor) */
+.look-preview {
+  width: min(100%, 340px);
+  aspect-ratio: 1;
+  height: auto;
+  margin: 0 auto;
+  display: block;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 40%, #2a2350, #0b0d17);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.chips button.on {
+  outline: 2px solid var(--accent, #3ee6e0);
+}
+.colour-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.5rem 0;
+  flex-wrap: wrap;
+}
+.colour-label {
+  min-width: 7.5em;
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+.swatch {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+}
+.swatch.on {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--accent, #3ee6e0);
+}
+.swatches input[type='color'] {
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.look-back {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}

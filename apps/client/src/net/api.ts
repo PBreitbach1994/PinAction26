@@ -2,6 +2,7 @@ import type {
   Attributes,
   HonorId,
   Ladder,
+  BowlerLook,
   BowlerStyle,
   CareerState,
   Layout,
@@ -253,7 +254,7 @@ export interface User {
   id: string;
   email: string;
   displayName: string;
-  preferences: { styleId?: string; hand?: 'right' | 'left'; ballId?: string };
+  preferences: { styleId?: string; hand?: 'right' | 'left'; ballId?: string; look?: BowlerLook };
   /** Can manage the player list. */
   admin: boolean;
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BALLS, BOWLER_STYLES, OIL_PATTERNS, RELEASE_LIMITS, SPREAD_LIMITS } from '@pinaction/core';
+import { BALLS, BOWLER_STYLES, JERSEY_PATTERNS, OIL_PATTERNS, RELEASE_LIMITS, SPREAD_LIMITS } from '@pinaction/core';
 
 const ids = <T extends { id: string }>(list: T[]) => list.map((x) => x.id) as [string, ...string[]];
 
@@ -17,11 +17,30 @@ export const ballId = z.enum(ids(BALLS));
 export const patternId = z.enum(ids(OIL_PATTERNS));
 export const hand = z.enum(['right', 'left']);
 
+const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+/** How a bowler looks (see core/look.ts). */
+export const lookSchema = z
+  .object({
+    jersey: colour,
+    accent: colour,
+    pattern: z.enum(JERSEY_PATTERNS),
+    number: z.number().int().min(0).max(99).nullable(),
+    backName: z
+      .string()
+      .max(12)
+      .regex(/^[A-Z .'-]*$/),
+    pants: colour,
+    shoes: colour,
+    skin: colour,
+  })
+  .strict();
+
 export const preferencesSchema = z
   .object({
     styleId: styleId.optional(),
     hand: hand.optional(),
     ballId: ballId.optional(),
+    look: lookSchema.optional(),
   })
   .strict();
 

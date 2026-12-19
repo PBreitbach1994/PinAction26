@@ -26,6 +26,8 @@ import {
   type ShotAnalysis,
   type ShotResult,
   type ThrowParams,
+  parseLook,
+  type BowlerLook,
 } from '@pinaction/core';
 import { queue } from '../net/account';
 import { api } from '../net/api';
@@ -53,6 +55,8 @@ export type ClientPlayer = PlayerSetup & {
   bag?: BagBall[];
   /** Career bowlers' attributes change their physical game. */
   bowler?: BowlerOverride;
+  /** How they look on the approach (another player's, in live games). */
+  look?: BowlerLook;
 };
 
 /**
@@ -261,7 +265,14 @@ export class LiveSession implements BowlSession {
     this.players = room.seats.map((s, i) =>
       i === this.mySeat
         ? { ...me, name: s.name, styleId: s.styleId, hand: s.hand, isMe: true, bumpers: false }
-        : { name: s.name, styleId: s.styleId, hand: s.hand, ballId: s.ballId, bumpers: false },
+        : {
+            name: s.name,
+            styleId: s.styleId,
+            hand: s.hand,
+            ballId: s.ballId,
+            bumpers: false,
+            look: s.look ? parseLook(s.look) : undefined,
+          },
     );
     this.patternId = room.patternId;
     this.lane = room.lane;

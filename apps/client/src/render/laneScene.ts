@@ -29,6 +29,7 @@ import { approachTexture, ballTexture, LANE_TEX_LENGTH, laneTexture, pinTexture 
 import { buildCenter, type CenterBuild } from './centerScene';
 import { themeFor, type CenterTheme } from './centers';
 import { BowlerFigure, type SwingPose } from './bowler';
+import type { BowlerLook } from '@pinaction/core';
 import type { Quality } from '../settings';
 
 /** Distance between lane centres (lane + two gutters + capping). */
@@ -352,6 +353,10 @@ export class LaneScene {
       this.ball.visible = true;
       this.ball.position.copy(this.bowler.ballPosition(this.handTmp, BALL_RADIUS));
     }
+  }
+
+  setBowlerLook(look: BowlerLook) {
+    this.bowler.setLook(look);
   }
 
   bowlerTick(dt: number) {

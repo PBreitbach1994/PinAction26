@@ -1,5 +1,6 @@
 import { signal, effect } from '@preact/signals';
 import type { PlayerSetup } from '@pinaction/core';
+import { DEFAULT_LOOK, parseLook, type BowlerLook } from '@pinaction/core';
 import type { BagBall } from './game/session';
 
 /** A bowler in game setup; isMe marks the signed-in user. */
@@ -25,6 +26,8 @@ export interface Settings {
   /** Who you bowl as online: your career bowler and arsenal, or your bowler from Play. */
   onlineBowler: 'career' | 'play';
   players: SetupPlayer[];
+  /** How you look on the approach (jersey...); kept with your account when signed in. */
+  look: BowlerLook;
 }
 
 const KEY = 'pinaction26.settings.v1';
@@ -41,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   centerId: 'neon-nights',
   pair: false,
   onlineBowler: 'career',
+  look: DEFAULT_LOOK,
   players: [{ name: 'Player 1', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false, isMe: true }],
 };
 
@@ -51,6 +55,7 @@ export function parseSettings(raw: string | null): Settings {
     const data = JSON.parse(raw) as Partial<Settings>;
     const merged = { ...structuredClone(DEFAULT_SETTINGS), ...data };
     if (!Array.isArray(merged.players) || merged.players.length === 0) merged.players = structuredClone(DEFAULT_SETTINGS.players);
+    merged.look = parseLook(merged.look);
     return merged;
   } catch {
     return structuredClone(DEFAULT_SETTINGS);

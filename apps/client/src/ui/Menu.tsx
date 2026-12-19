@@ -62,7 +62,10 @@ export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: 
             )}
           </button>
         )}
-        <button onClick={() => navigate('balls')}>🎳 Ball wall</button>
+        <div class="menu-row">
+          <button onClick={() => navigate('balls')}>🎳 Ball wall</button>
+          <button onClick={() => navigate('look')}>👕 My bowler</button>
+        </div>
         {signedIn && (
           <div class="menu-row">
             <button onClick={() => navigate('profile')}>My stats</button>

@@ -21,6 +21,7 @@ import { navigate, screen, type Screen as NavScreen } from './nav';
 import { SettingsScreen } from './SettingsScreen';
 import { watchGame } from './watch';
 import { Records } from './Records';
+import { LookEditor } from './LookEditor';
 import { pairOf, Setup } from './Setup';
 
 /** What the results screen's main button does: repeat the last game or challenge, or go back to the career. */
@@ -189,6 +190,7 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       {s === 'settings' && <SettingsScreen />}
       {s === 'help' && <Help />}
       {s === 'records' && <Records />}
+      {s === 'look' && <LookEditor />}
       {s === 'profile' && <Profile onWatch={(id) => void watchReplay(id)} />}
       {s === 'admin' && <Admin />}
       {s === 'history' && <History onContinue={continueFromServer} onWatch={(id) => void watchReplay(id)} />}

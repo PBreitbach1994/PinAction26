@@ -81,3 +81,25 @@ test('turn notifications: switching them on registers the service worker and thi
   expect((await (await page.request.get('/api/push')).json()).devices).toBe(0);
   expect(errors).toEqual([]);
 });
+
+test('my bowler: a jersey with a name and number, kept with the account and worn on the approach', async ({ page }) => {
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /My bowler/ }).click();
+  await expect(page.locator('canvas.look-preview')).toBeVisible();
+  await page.getByRole('radio', { name: 'Hoops' }).click();
+  await page.getByRole('button', { name: 'Main colour #3a86ff' }).click();
+  await page.getByLabel('Name on the back').fill('ace');
+  await page.getByLabel('Number on the back').fill('7');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('button', { name: /^(Play|New game)$/ })).toBeVisible();
+  const prefs = (await (await page.request.get('/api/me')).json()).user.preferences;
+  expect(prefs.look).toMatchObject({ pattern: 'stripes', jersey: '#3a86ff', backName: 'ACE', number: 7 });
+
+  // On another device (no local settings), it comes back from the account.
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.getByRole('button', { name: /My bowler/ }).click();
+  await expect(page.getByLabel('Name on the back')).toHaveValue('ACE');
+  await expect(page.getByRole('radio', { name: 'Hoops' })).toHaveAttribute('aria-checked', 'true');
+  expect(errors).toEqual([]);
+});

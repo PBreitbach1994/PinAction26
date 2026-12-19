@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type WebSocket from 'ws';
-import type { PlayerSetup, ShotRecord, ThrowParams } from '@pinaction/core';
+import { DEFAULT_LOOK, type PlayerSetup, type ShotRecord, type ThrowParams } from '@pinaction/core';
 import { inlineReplayer, type Replayer } from '../src/replayer';
 import { createTestApp } from './helpers';
 
@@ -307,5 +307,21 @@ describe('live rooms', () => {
     await fan2.next((m) => m.t === 'history');
     fan2.ws.terminate();
     await ann.next((m) => m.t === 'room' && (m.room as { watchers: number }).watchers === 0);
+  });
+
+  it("each bowler's look (jersey...) is shown to the others; it isn't part of the game", async () => {
+    const look = { ...DEFAULT_LOOK, jersey: '#3a86ff', pattern: 'stripes', number: 12, backName: 'ACE' };
+    const ann = await connect('looka@example.com');
+    ann.send({ t: 'create', patternId: 'house-40', lane: 0, setup: { ...setup, look } });
+    const code = (await room(ann)).room.code;
+    const bob = await connect('lookb@example.com');
+    bob.send({ t: 'join', code, setup });
+    const r = (await bob.next((m) => m.t === 'room' && (m.room as { seats: unknown[] }).seats.length === 2)).room as {
+      seats: { look?: unknown }[];
+    };
+    expect(r.seats[0].look).toEqual(look);
+    expect(r.seats[1].look).toBeUndefined();
+    bob.send({ t: 'join', code: 'ZZZZZ', setup: { ...setup, look: { ...look, jersey: 'blue' } } });
+    expect((await bob.next((m) => m.t === 'error')).message).toMatch(/Invalid/);
   });
 });

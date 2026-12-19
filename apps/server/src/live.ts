@@ -1,10 +1,10 @@
 import { randomInt } from 'node:crypto';
-import { currentFrameIndex, getOilPattern, Match, totalScore, type PlayerSetup, type ShotRecord } from '@pinaction/core';
+import { currentFrameIndex, getOilPattern, Match, totalScore, type BowlerLook, type PlayerSetup, type ShotRecord } from '@pinaction/core';
 import { z } from 'zod';
 import { transaction, type Pool } from './db';
 import { addRollTrusted } from './repo';
 import type { Replayer } from './replayer';
-import { analysisSchema, ballId, hand, patternId, releaseSchema, shotRecordSchema, styleId, throwSchema } from './schemas';
+import { analysisSchema, lookSchema, ballId, hand, patternId, releaseSchema, shotRecordSchema, styleId, throwSchema } from './schemas';
 
 /**
  * Live rooms: up to four bowlers, each on their own device, taking turns in
@@ -32,7 +32,7 @@ export interface Peer {
 interface Seat {
   userId: string;
   name: string;
-  setup: Omit<PlayerSetup, 'name' | 'bumpers'>;
+  setup: Omit<PlayerSetup, 'name' | 'bumpers'> & { look?: BowlerLook };
   peers: Set<Peer>;
 }
 
@@ -65,7 +65,7 @@ interface Room {
   forfeitTimer: ReturnType<typeof setTimeout> | null;
 }
 
-const setupSchema = z.object({ styleId, hand, ballId, release: releaseSchema.nullish() }).strict();
+const setupSchema = z.object({ styleId, hand, ballId, release: releaseSchema.nullish(), look: lookSchema.optional() }).strict();
 export const clientMessage = z.discriminatedUnion('t', [
   z
     .object({
@@ -256,7 +256,8 @@ export class LiveRooms {
       if (seatIndex !== 0) return this.error(peer, 'Only the host can start');
       if (room.status !== 'lobby') return this.error(peer, 'Already started');
       if (room.seats.length < 2) return this.error(peer, 'Wait for at least one more bowler');
-      const players: PlayerSetup[] = room.seats.map((s) => ({ name: s.name, ...s.setup, bumpers: false }));
+      // The look is only for show: not part of the game.
+      const players: PlayerSetup[] = room.seats.map(({ name, setup: { look: _look, ...setup } }) => ({ name, ...setup, bumpers: false }));
       room.gameId = await createLiveGame(this.pool, room, players);
       room.match = new Match(players, room.patternId, { pair: room.pair });
       room.status = 'playing';

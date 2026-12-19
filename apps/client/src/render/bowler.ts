@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Hand } from '@pinaction/core';
+import { DEFAULT_LOOK, type BowlerLook, type Hand } from '@pinaction/core';
 
 /**
  * The bowler on the approach: a simple jointed figure (no model files),
@@ -57,7 +57,12 @@ export class BowlerFigure {
   private ballArm!: { shoulder: THREE.Group; elbow: THREE.Group; anchor: THREE.Object3D };
   private freeArm!: { shoulder: THREE.Group; elbow: THREE.Group };
   private legs: { hip: THREE.Group; knee: THREE.Group }[] = [];
-  private shirt = new THREE.MeshStandardMaterial({ color: '#ff3d7f', roughness: 0.7 });
+  private shirt = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 });
+  private sleeve = new THREE.MeshStandardMaterial({ color: '#ff3d7f', roughness: 0.7 });
+  /** The jersey's texture (none outside a browser, e.g. in unit tests). */
+  private jerseyCanvas: HTMLCanvasElement | null = typeof document === 'undefined' ? null : document.createElement('canvas');
+  private jerseyTexture: THREE.CanvasTexture | null = null;
+  private lookKey = '';
   private pants = new THREE.MeshStandardMaterial({ color: '#1d2233', roughness: 0.8 });
   private skin = new THREE.MeshStandardMaterial({ color: '#d9a27a', roughness: 0.6 });
   private shoes = new THREE.MeshStandardMaterial({ color: '#f2f2f2', roughness: 0.5 });
@@ -67,6 +72,17 @@ export class BowlerFigure {
   private followTime = 0;
 
   constructor() {
+    if (this.jerseyCanvas) {
+      this.jerseyCanvas.width = 512;
+      this.jerseyCanvas.height = 256;
+      this.jerseyTexture = new THREE.CanvasTexture(this.jerseyCanvas);
+      this.jerseyTexture.colorSpace = THREE.SRGBColorSpace;
+      // A capsule's texture starts on its -x side; the back (+z, facing the camera) is a quarter of the way
+      // round. Shift it so the middle of the jersey picture (name and number) is on the back.
+      this.jerseyTexture.wrapS = THREE.RepeatWrapping;
+      this.jerseyTexture.offset.x = 0.25;
+      this.shirt.map = this.jerseyTexture;
+    }
     this.group.add(this.body);
     this.body.position.y = 0.95; // hips
     this.body.add(this.torso);
@@ -81,7 +97,7 @@ export class BowlerFigure {
       const shoulder = new THREE.Group();
       shoulder.position.set(side * 0.22, 0.56, 0);
       this.torso.add(shoulder);
-      const upper = this.limb(0.05, 0.28, this.shirt);
+      const upper = this.limb(0.05, 0.28, this.sleeve);
       shoulder.add(upper.pivot);
       const elbow = new THREE.Group();
       elbow.position.y = -0.3;
@@ -117,6 +133,22 @@ export class BowlerFigure {
       if (o instanceof THREE.Mesh) o.castShadow = true;
     });
     this.setHand('right');
+    this.setLook(DEFAULT_LOOK);
+  }
+
+  /** Dresses the bowler (jersey pattern and colours, number and name on the back...). */
+  setLook(look: BowlerLook) {
+    const key = JSON.stringify(look);
+    if (key === this.lookKey) return;
+    this.lookKey = key;
+    this.sleeve.color.set(look.pattern === 'sleeves' ? look.accent : look.jersey);
+    this.pants.color.set(look.pants);
+    this.shoes.color.set(look.shoes);
+    this.skin.color.set(look.skin);
+    if (this.jerseyCanvas && this.jerseyTexture) {
+      drawJersey(this.jerseyCanvas, look);
+      this.jerseyTexture.needsUpdate = true;
+    } else this.shirt.color.set(look.jersey);
   }
 
   private capsule(r: number, len: number, mat: THREE.Material) {
@@ -137,10 +169,6 @@ export class BowlerFigure {
     const arms = (this.group.userData as { arms: { right: BowlerFigure['ballArm']; left: BowlerFigure['ballArm'] } }).arms;
     this.ballArm = hand === 'right' ? arms.right : arms.left;
     this.freeArm = hand === 'right' ? arms.left : arms.right;
-  }
-
-  setShirt(color: string) {
-    this.shirt.color.set(color);
   }
 
   /** Stands on the approach, lined up so the ball goes down at `ballX`. */
@@ -215,4 +243,64 @@ export class BowlerFigure {
     // Turn slightly towards the target in the stance.
     this.group.rotation.y = 0;
   }
+}
+
+/**
+ * Paints the jersey: the texture wraps once round the torso with its middle
+ * (x = 0.5) on the back and its top at the shoulders.
+ */
+export function drawJersey(canvas: HTMLCanvasElement, look: BowlerLook) {
+  const g = canvas.getContext('2d');
+  if (!g) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  g.fillStyle = look.jersey;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = look.accent;
+  if (look.pattern === 'stripes') {
+    for (let y = h * 0.18; y < h * 0.85; y += h * 0.14) g.fillRect(0, y, w, h * 0.055);
+  } else if (look.pattern === 'panel') {
+    // A retro bowling shirt: contrasting panels down the front and back.
+    for (const x of [0.5, 0, 1]) g.fillRect(x * w - w * 0.07, 0, w * 0.14, h);
+    g.fillStyle = look.jersey;
+    g.fillRect(0.5 * w - w * 0.03, 0, w * 0.06, h);
+  } else if (look.pattern === 'sash') {
+    g.save();
+    g.beginPath();
+    g.moveTo(0, h * 0.15);
+    g.lineTo(w * 0.15, h * 0.15);
+    g.lineTo(w, h * 0.9);
+    g.lineTo(w * 0.85, h * 0.9);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+  // Name and number on the back.
+  if (look.number !== null || look.backName) {
+    const ink = look.pattern === 'solid' || look.pattern === 'sleeves' ? look.accent : contrast(look.jersey);
+    g.fillStyle = ink;
+    g.strokeStyle = look.jersey;
+    g.lineWidth = 6;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    // The back is only a quarter of the way round, so letters are drawn wide to look right on the body.
+    const text = (t: string, y: number, size: number, weight: number) => {
+      g.save();
+      g.translate(w * 0.5, y);
+      g.scale(1.8, 1);
+      g.font = `${weight} ${Math.round(size)}px system-ui, sans-serif`;
+      g.strokeText(t, 0, 0);
+      g.fillText(t, 0, 0);
+      g.restore();
+    };
+    if (look.backName) text(look.backName, h * 0.26, h * 0.11, 800);
+    if (look.number !== null) text(String(look.number), h * 0.53, h * 0.34, 900);
+  }
+}
+
+/** Black or white, whichever reads better on a colour. */
+function contrast(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum > 0.6 ? '#111111' : '#ffffff';
 }

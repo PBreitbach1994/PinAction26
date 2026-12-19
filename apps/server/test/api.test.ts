@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { ShotRecord } from '@pinaction/core';
+import { DEFAULT_LOOK as LOOK } from '@pinaction/core';
 import { createTestApp } from './helpers';
 import { migrate } from '../src/db';
 import { defaultDisplayName } from '../src/repo';
@@ -85,12 +86,19 @@ describe('profile', () => {
   it('updates name and preferences, and validates them', async () => {
     const ok = await api('PATCH', '/api/me', { displayName: '  Big Pat ', preferences: { styleId: 'cranker', hand: 'left' } });
     expect(ok.json().user).toMatchObject({ displayName: 'Big Pat', preferences: { styleId: 'cranker', hand: 'left' } });
+    // A bowler's look (jersey...) is kept with the account.
+    const look = { ...LOOK, pattern: 'stripes', number: 7, backName: 'PAT' };
+    const withLook = await api('PATCH', '/api/me', { preferences: { styleId: 'cranker', hand: 'left', look } });
+    expect(withLook.json().user.preferences.look).toEqual(look);
     for (const bad of [
       { displayName: '' },
       { displayName: 'x'.repeat(25) },
       { displayName: 'a\u0007b' },
       { preferences: { styleId: 'nope' } },
       { preferences: { admin: true } },
+      { preferences: { look: { ...LOOK, jersey: 'red' } } },
+      { preferences: { look: { ...LOOK, backName: '<b>' } } },
+      { preferences: { look: { ...LOOK, number: 100 } } },
       { email: 'x@y' },
     ]) {
       expect((await api('PATCH', '/api/me', bad)).statusCode, JSON.stringify(bad)).toBe(400);

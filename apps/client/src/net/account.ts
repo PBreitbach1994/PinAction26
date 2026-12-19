@@ -1,5 +1,7 @@
 import { signal } from '@preact/signals';
 import { api, ApiError, type User } from './api';
+import { parseLook } from '@pinaction/core';
+import { updateSettings } from '../settings';
 import { emptyState, SaveQueue, type Op, type QueueState, type SendResult } from './saveQueue';
 
 /**
@@ -28,6 +30,8 @@ export async function refreshAccount() {
   try {
     const user = await api.me();
     account.value = { status: 'signed-in', user };
+    // Your look follows your account.
+    if (user.preferences.look) updateSettings({ look: parseLook(user.preferences.look) });
     void queue.flush();
   } catch (err) {
     const kind = err instanceof ApiError ? err.kind : 'offline';

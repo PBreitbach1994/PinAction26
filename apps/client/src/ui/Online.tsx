@@ -101,7 +101,10 @@ function Live() {
           <input type="checkbox" checked={pair} onChange={(e) => setPair(e.currentTarget.checked)} />
           Lane pair ({pairOf(lane)}-{pairOf(lane) + 1}): alternate lanes each frame
         </label>
-        <button class="primary" onClick={() => live.create(patternId, pair ? pairOf(lane) : lane, mySetup(), pair)}>
+        <button
+          class="primary"
+          onClick={() => live.create(patternId, pair ? pairOf(lane) : lane, { ...mySetup(), look: settings.value.look }, pair)}
+        >
           Create room
         </button>
         <h3>Join a room</h3>
@@ -114,7 +117,11 @@ function Live() {
             onInput={(e) => setCode(e.currentTarget.value.toUpperCase())}
             class="code-input"
           />
-          <button class="primary" disabled={code.trim().length !== 5} onClick={() => live.join(code, mySetup())}>
+          <button
+            class="primary"
+            disabled={code.trim().length !== 5}
+            onClick={() => live.join(code, { ...mySetup(), look: settings.value.look })}
+          >
             Join
           </button>
         </div>

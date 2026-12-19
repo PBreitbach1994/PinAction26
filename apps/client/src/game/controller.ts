@@ -47,6 +47,7 @@ import {
   type ClientPlayer,
 } from './session';
 import { swingPose } from '../render/bowler';
+import { DEFAULT_LOOK, JERSEY_COLOURS, type BowlerLook } from '@pinaction/core';
 import type { LiveRoom, LiveShot } from '../net/live';
 
 export type { ClientPlayer, BagBall } from './session';
@@ -293,6 +294,7 @@ export class GameController {
     this.sim.setPins(s.placementsForNextBall());
     this.scene.setBall(shot.throw.ballId);
     // Their bowler, just released at the foul line.
+    this.scene.setBowlerLook(this.lookOf(shot.seat));
     this.scene.bowlerStance(handBoardToX(shot.throw.laydownBoard, shot.throw.hand), shot.throw.hand);
     this.scene.bowlerSwing({ progress: 1, arm: 0, released: true });
     this.sim.throwBall(shot.throw);
@@ -506,6 +508,7 @@ export class GameController {
     const a = game.aim.value;
     const hand = this.player.hand;
     this.scene.holdBall(handBoardToX(a.laydownBoard, hand));
+    this.scene.setBowlerLook(this.lookOf(s.currentIndex));
     this.scene.bowlerStance(handBoardToX(a.laydownBoard, hand), hand);
     this.scene.setAim(a.laydownBoard, a.targetBoard, hand, settings.value.showAimLine);
     this.scene.setOil(s.oil, settings.value.showOil);
@@ -647,6 +650,21 @@ export class GameController {
     };
   }
   private frames = 0;
+
+  /**
+   * How a player looks: their own look in live games, yours for you, and for
+   * the other players on this device a different jersey colour each.
+   */
+  private lookOf(index: number): BowlerLook {
+    const p = this.session?.players[index];
+    if (p?.look) return p.look;
+    if (p?.isMe || index === 0) return settings.value.look;
+    const colour = JERSEY_COLOURS[index % JERSEY_COLOURS.length];
+    return {
+      ...DEFAULT_LOOK,
+      jersey: colour === settings.value.look.jersey ? JERSEY_COLOURS[(index + 3) % JERSEY_COLOURS.length] : colour,
+    };
+  }
 
   /** Called once per animation frame. */
   frame(dt: number) {
