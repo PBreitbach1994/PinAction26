@@ -12,6 +12,8 @@ export interface Settings {
   volume: number; // 0..1
   showOil: boolean;
   showAimLine: boolean;
+  /** Show the bowler walking up and releasing the ball. */
+  showBowler: boolean;
   quality: Quality;
   patternId: string;
   /** Lane number (its tilt and crown), or 0 for a perfectly flat practice lane. */
@@ -32,6 +34,7 @@ export const DEFAULT_SETTINGS: Settings = {
   volume: 0.7,
   showOil: false,
   showAimLine: true,
+  showBowler: true,
   quality: 'high',
   patternId: 'house-40',
   lane: 0,

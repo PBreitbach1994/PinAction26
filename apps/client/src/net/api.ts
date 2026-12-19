@@ -67,6 +67,17 @@ export interface LeagueSummary {
   week: number;
   members: number;
   joined: boolean;
+  /** Team league: bowlers per team. */
+  teamSize?: number | null;
+}
+export interface LeagueTeam {
+  id: string;
+  name: string;
+  points: number;
+  pinsWithHandicap: number;
+  isYours: boolean;
+  members: string[];
+  full: boolean;
 }
 export interface LeagueDetail extends Omit<LeagueSummary, 'members' | 'joined'> {
   handicapBase: number;
@@ -91,6 +102,7 @@ export interface LeagueDetail extends Omit<LeagueSummary, 'members' | 'joined'> 
     highGame: number;
     highSeries: number;
   }[];
+  teams?: LeagueTeam[] | null;
 }
 export interface NewLeague {
   name: string;
@@ -100,6 +112,8 @@ export interface NewLeague {
   startDate: string;
   handicapBase: number;
   handicapPct: number;
+  teamSize?: number | null;
+  teamName?: string;
 }
 export interface TournamentSummary {
   id: string;
@@ -133,8 +147,8 @@ export interface LeaguePair {
   pointsA: number;
   pointsB: number;
   /** Each side's finished games this week (to watch). */
-  gamesA?: { id: string; score: number }[];
-  gamesB?: { id: string; score: number }[];
+  gamesA?: { id: string; score: number; bowler?: string }[];
+  gamesB?: { id: string; score: number; bowler?: string }[];
 }
 
 /** A live game in progress that anyone can watch. */
@@ -394,7 +408,7 @@ export const api = {
   leagues: () => request<{ leagues: LeagueSummary[] }>('GET', '/api/leagues').then((r) => r.leagues),
   league: (id: string) => request<{ league: LeagueDetail }>('GET', `/api/leagues/${id}`).then((r) => r.league),
   createLeague: (l: NewLeague) => request<{ id: string }>('POST', '/api/leagues', l).then((r) => r.id),
-  joinLeague: (id: string) => request<void>('POST', `/api/leagues/${id}/join`),
+  joinLeague: (id: string, team: { teamId?: string; teamName?: string } = {}) => request<void>('POST', `/api/leagues/${id}/join`, team),
   leaveLeague: (id: string) => request<void>('POST', `/api/leagues/${id}/leave`),
   deleteLeague: (id: string) => request<void>('DELETE', `/api/leagues/${id}`),
   onlineTodo: () =>

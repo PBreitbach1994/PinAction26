@@ -38,6 +38,12 @@ export function Help() {
           <kbd>C</kbd> find my line · <kbd>O</kbd> show oil · <kbd>M</kbd> mute
         </li>
       </ul>
+      <h3>On your phone</h3>
+      <p>
+        Install PinAction26 as an app: on Android, <b>Install the app</b> on the menu (or the browser's menu, "Install app"); on an iPhone
+        or iPad, Share, then <b>Add to Home Screen</b>. It opens full screen, practice games work with no connection, and on iPhone it is
+        how notifications are turned on.
+      </p>
       <button class="primary" onClick={() => navigate(returnTo.value)}>
         Got it
       </button>

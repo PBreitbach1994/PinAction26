@@ -342,4 +342,48 @@ describe('online to-do', () => {
     tt = (await api('GET', `/api/tournaments/${id}`, users[0])).json().tournament;
     expect(tt).toMatchObject({ status: 'finished', champion: n(4) });
   });
+
+  it('team leagues: teams of two, team scores are the sum of their bowlers, standings by team', async () => {
+    const [a, b, c, d, e] = ['tla', 'tlb', 'tlc', 'tld', 'tle'].map((u) => `${u}@example.com`);
+    const base = { patternId: 'house-40', gamesPerWeek: 1, weeks: 4, startDate: day(0), handicapBase: 220, handicapPct: 0 };
+    expect((await api('POST', '/api/leagues', a, { ...base, name: 'No Team', teamSize: 2 })).statusCode).toBe(400);
+    const id = (await api('POST', '/api/leagues', a, { ...base, name: 'Team Night', teamSize: 2, teamName: 'Strikers' })).json().id;
+    let l = (await api('GET', `/api/leagues/${id}`, b)).json().league;
+    expect(l).toMatchObject({ teamSize: 2, teams: [{ name: 'Strikers', members: [expect.any(String)], full: false }] });
+    const strikers = l.teams[0].id;
+
+    expect((await api('POST', `/api/leagues/${id}/join`, b, {})).statusCode).toBe(422); // must pick a team
+    expect((await api('POST', `/api/leagues/${id}/join`, b, { teamId: strikers })).statusCode).toBe(204);
+    expect((await api('POST', `/api/leagues/${id}/join`, c, { teamName: 'strikers' })).statusCode).toBe(409); // name taken
+    expect((await api('POST', `/api/leagues/${id}/join`, c, { teamName: 'Spares' })).statusCode).toBe(204);
+    expect((await api('POST', `/api/leagues/${id}/join`, e, { teamId: strikers })).statusCode).toBe(409); // full
+    const spares = (await api('GET', `/api/leagues/${id}`, c)).json().league.teams.find((t: { name: string }) => t.name === 'Spares').id;
+    expect((await api('POST', `/api/leagues/${id}/join`, d, { teamId: spares })).statusCode).toBe(204);
+
+    // Week 1: Strikers 300 + 90, Spares 90 + (Dee hasn't bowled yet).
+    for (const [u, rec] of [
+      [a, game300],
+      [b, game90],
+      [c, game90],
+    ] as const) {
+      const g = (await api('POST', `/api/leagues/${id}/game`, u, setup)).json().id;
+      await bowl(u, g, rec);
+    }
+    l = (await api('GET', `/api/leagues/${id}`, a)).json().league;
+    const pair = l.thisWeek.pairs[0];
+    const pts = { [pair.a]: pair.pointsA, [pair.b]: pair.pointsB };
+    // The Spares' game isn't complete, so it loses for now (the game point and the series).
+    expect(pts).toEqual({ Strikers: 2, Spares: 0 });
+    expect([...pair.gamesA, ...pair.gamesB].map((g: { bowler: string }) => g.bowler)).toHaveLength(3);
+    expect(l.teams[0]).toMatchObject({ name: 'Strikers', points: 2, pinsWithHandicap: 390, isYours: true });
+
+    const g = (await api('POST', `/api/leagues/${id}/game`, d, setup)).json().id;
+    await bowl(d, g, game300);
+    l = (await api('GET', `/api/leagues/${id}`, a)).json().league;
+    // Spares 90 + 300 = 390: a tie, points shared.
+    expect(l.teams.map((t: { name: string; points: number }) => [t.name, t.points]).sort()).toEqual([
+      ['Spares', 1],
+      ['Strikers', 1],
+    ]);
+  });
 });

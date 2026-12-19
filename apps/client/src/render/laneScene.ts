@@ -28,13 +28,14 @@ import {
 import { approachTexture, ballTexture, LANE_TEX_LENGTH, laneTexture, pinTexture } from './textures';
 import { buildCenter, type CenterBuild } from './centerScene';
 import { themeFor, type CenterTheme } from './centers';
+import { BowlerFigure, type SwingPose } from './bowler';
 import type { Quality } from '../settings';
 
 /** Distance between lane centres (lane + two gutters + capping). */
 const LANE_PITCH = LANE_WIDTH + 2 * GUTTER_WIDTH + 0.14;
 const NEIGHBOURS = 3;
 
-export type CameraMode = 'aim' | 'follow' | 'pins';
+export type CameraMode = 'aim' | 'approach' | 'follow' | 'pins';
 
 /**
  * Everything drawn in 3D. It holds no game state: each frame the controller
@@ -66,6 +67,10 @@ export class LaneScene {
   private camLook = new THREE.Vector3(0, 0, -18);
   private camMode: CameraMode = 'aim';
   private aimX = 0;
+  /** The bowler on the approach. */
+  private bowler = new BowlerFigure();
+  private showBowler = true;
+  private handTmp = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -135,6 +140,7 @@ export class LaneScene {
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 48, 32), this.ballMaterial);
     this.ball.castShadow = true;
     this.scene.add(this.ball);
+    this.scene.add(this.bowler.group);
 
     // Aim line (laydown -> target arrow -> down the lane) and a marker on the target board.
     this.aimLine = new THREE.Mesh(
@@ -318,6 +324,29 @@ export class LaneScene {
     this.aimX = x;
   }
 
+  setBowlerVisible(visible: boolean) {
+    this.showBowler = visible;
+    this.bowler.group.visible = visible;
+  }
+
+  /** The bowler takes their stance for a ball going down at `ballX`. */
+  bowlerStance(ballX: number, hand: Hand) {
+    this.bowler.stance(ballX, hand);
+  }
+
+  /** Poses the bowler mid-swing; until the release the ball is in their hand. */
+  bowlerSwing(pose: SwingPose) {
+    this.bowler.setPose(pose);
+    if (!pose.released && this.showBowler) {
+      this.ball.visible = true;
+      this.ball.position.copy(this.bowler.ballPosition(this.handTmp, BALL_RADIUS));
+    }
+  }
+
+  bowlerTick(dt: number) {
+    this.bowler.tick(dt);
+  }
+
   syncBall(pose: BodyPose | null) {
     this.ball.visible = !!pose;
     if (!pose) return;
@@ -397,7 +426,12 @@ export class LaneScene {
     const wantPos = new THREE.Vector3();
     const wantLook = new THREE.Vector3();
     const portrait = this.camera.aspect < 0.8;
-    if (this.camMode === 'aim') {
+    if (this.camMode === 'approach' && this.showBowler) {
+      // Behind and above the bowler as they walk up.
+      const b = this.bowler.position;
+      wantPos.set(b.x * 0.7, portrait ? 2.6 : 2.3, b.z + (portrait ? 4.0 : 3.4));
+      wantLook.set(b.x * 0.3, 0.4, b.z - 9);
+    } else if (this.camMode === 'aim' || this.camMode === 'approach') {
       wantPos.set(this.aimX * 0.6, portrait ? 2.1 : 1.55, portrait ? 4.0 : 3.1);
       wantLook.set(this.aimX * 0.2, 0, portrait ? -8 : -10);
     } else if (this.camMode === 'follow' && ballPos) {

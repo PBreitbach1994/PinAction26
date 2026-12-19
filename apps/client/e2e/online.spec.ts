@@ -249,3 +249,30 @@ test('a stepladder tournament: qualifying table, then the final', async ({ page,
   await expect(page.locator('.champion')).toBeVisible();
   await expect(page.locator('.qualifying')).toContainText('did not bowl');
 });
+
+test('a team league: start a team, a friend joins it, and the team standings show', async ({ page, browser }) => {
+  test.slow(); // two browsers
+  await openGame(page);
+  await page.getByRole('button', { name: /Online/ }).click();
+  await page.getByRole('tab', { name: 'Leagues' }).click();
+  await page.getByRole('button', { name: 'Start a league' }).click();
+  const name = `E2E Teams ${Math.random().toString(36).slice(2, 6)}`;
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByLabel('League teams').selectOption('2');
+  await page.getByLabel("Your team's name").fill('Pin Pals');
+  await page.getByLabel('Games a week').fill('1');
+  await page.getByRole('button', { name: 'Create league' }).click();
+  await expect(page.locator('.league-teams')).toContainText('Pin Pals');
+
+  const friend = await bowler(browser, 'friend');
+  await friend.getByRole('button', { name: /Online/ }).click();
+  await friend.getByRole('tab', { name: 'Leagues' }).click();
+  await friend.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Join' }).click();
+  await friend.getByRole('button', { name: 'Join Pin Pals' }).click();
+  // Both on the team now.
+  await expect(friend.locator('.league-teams tbody tr').first()).toContainText(/, Friend/);
+  await expect(friend.locator('.league-teams tr.you')).toContainText('Pin Pals');
+  await friend.getByRole('button', { name: 'Bowl game 1 of 1' }).click();
+  await bowl(friend);
+  await waitForFirstMark(friend);
+});

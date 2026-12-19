@@ -10,6 +10,7 @@ import { onlineBowler, playBowler } from './net/onlineBowler';
 import { sound } from './audio';
 import { refreshAccount, startSync } from './net/account';
 import { live, liveRoom, type LiveShot } from './net/live';
+import { setUpApp } from './net/install';
 import './styles.css';
 
 const controller = signal<GameController | null>(null);
@@ -19,6 +20,7 @@ function Root() {
   return <App ctl={controller.value} error={error.value} />;
 }
 render(<Root />, document.getElementById('ui')!);
+setUpApp();
 
 async function boot() {
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -35,6 +37,7 @@ async function boot() {
     const s = settings.value;
     sound.setEnabled(s.sound, s.volume);
     scene.setQuality(s.quality);
+    scene.setBowlerVisible(s.showBowler);
     ctl.refreshView();
   });
 

@@ -1,5 +1,5 @@
 import type { Release } from '@pinaction/core';
-import { average, getOilPattern, handicap, matchPoints, roundRobin, type WeekEntry } from '@pinaction/core';
+import { average, getOilPattern, handicap, matchPoints, roundRobin, teamEntry, type WeekEntry } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
 
@@ -15,6 +15,7 @@ interface LeagueRow {
   start_date: Date;
   handicap_base: number;
   handicap_pct: number;
+  team_size: number | null;
 }
 
 /** Week number (1-based) on a date; 0 before the start, weeks + 1 after the end. */
@@ -41,7 +42,7 @@ export function inWeek(l: Pick<LeagueRow, 'start_date'>, joinedAt: Date, w: numb
 }
 
 export async function createLeague(
-  db: Db,
+  pool: Pool,
   userId: string,
   input: {
     name: string;
@@ -51,15 +52,39 @@ export async function createLeague(
     startDate: string;
     handicapBase: number;
     handicapPct: number;
+    teamSize?: number | null;
+    teamName?: string;
   },
 ) {
   if (getOilPattern(input.patternId).id !== input.patternId) throw new HttpError(400, 'Unknown pattern');
-  const { rows } = await db.query<{ id: string }>(
-    `insert into leagues (name, created_by, pattern_id, games_per_week, weeks, start_date, handicap_base, handicap_pct)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-    [input.name, userId, input.patternId, input.gamesPerWeek, input.weeks, input.startDate, input.handicapBase, input.handicapPct],
+  return transaction(pool, async (c) => {
+    const { rows } = await c.query<{ id: string }>(
+      `insert into leagues (name, created_by, pattern_id, games_per_week, weeks, start_date, handicap_base, handicap_pct, team_size)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+      [
+        input.name,
+        userId,
+        input.patternId,
+        input.gamesPerWeek,
+        input.weeks,
+        input.startDate,
+        input.handicapBase,
+        input.handicapPct,
+        input.teamSize ?? null,
+      ],
+    );
+    const team = input.teamSize ? await newTeam(c, rows[0].id, input.teamName!) : null;
+    await c.query(`insert into league_members (league_id, user_id, team_id) values ($1, $2, $3)`, [rows[0].id, userId, team]);
+    return rows[0].id;
+  });
+}
+
+async function newTeam(c: Db, leagueId: string, name: string): Promise<string> {
+  const { rows } = await c.query<{ id: string }>(
+    `insert into league_teams (league_id, name) values ($1, $2) on conflict do nothing returning id`,
+    [leagueId, name.trim()],
   );
-  await db.query(`insert into league_members (league_id, user_id) values ($1, $2)`, [rows[0].id, userId]);
+  if (!rows[0]) throw new HttpError(409, `There's already a team called ${name.trim()}`);
   return rows[0].id;
 }
 
@@ -86,13 +111,35 @@ export async function listLeagues(db: Db, me: string) {
     week: weekOf(l),
     members: l.members,
     joined: l.joined,
+    teamSize: l.team_size,
   }));
 }
 
-export async function joinLeague(db: Db, me: string, id: string) {
-  const l = await loadLeague(db, id);
-  if (weekOf(l) > l.weeks) throw new HttpError(409, 'This league has finished');
-  await db.query(`insert into league_members (league_id, user_id) values ($1, $2) on conflict do nothing`, [id, me]);
+export async function joinLeague(pool: Pool, me: string, id: string, team: { teamId?: string; teamName?: string } = {}) {
+  return transaction(pool, async (c) => {
+    // One join at a time per league, so a team can't overfill.
+    await c.query(`select 1 from leagues where id = $1 for update`, [id]);
+    const l = await loadLeague(c, id);
+    if (weekOf(l) > l.weeks) throw new HttpError(409, 'This league has finished');
+    const already = await c.query(`select 1 from league_members where league_id = $1 and user_id = $2`, [id, me]);
+    if (already.rowCount) return;
+    let teamId: string | null = null;
+    if (l.team_size) {
+      if (team.teamName) teamId = await newTeam(c, id, team.teamName);
+      else if (team.teamId) {
+        const t = (
+          await c.query<{ n: number }>(
+            `select (select count(*)::int from league_members m where m.team_id = t.id) as n from league_teams t where t.id = $1 and t.league_id = $2`,
+            [team.teamId, id],
+          )
+        ).rows[0];
+        if (!t) throw new HttpError(404, 'Team not found');
+        if (t.n >= l.team_size) throw new HttpError(409, 'That team is full');
+        teamId = team.teamId;
+      } else throw new HttpError(422, 'Pick a team to join, or start a new one');
+    }
+    await c.query(`insert into league_members (league_id, user_id, team_id) values ($1, $2, $3)`, [id, me, teamId]);
+  });
 }
 
 /** Leaving is only before the season starts: after that it would change weeks already bowled. */
@@ -101,6 +148,11 @@ export async function leaveLeague(db: Db, me: string, id: string) {
   if (l.created_by === me) throw new HttpError(409, 'You run this league: delete it instead');
   if (weekOf(l) >= 1) throw new HttpError(409, 'The season has started; ask the organiser if you need to drop out');
   await db.query(`delete from league_members where league_id = $1 and user_id = $2`, [id, me]);
+  // A team with nobody left goes too.
+  await db.query(
+    `delete from league_teams t where t.league_id = $1 and not exists (select 1 from league_members m where m.team_id = t.id)`,
+    [id],
+  );
 }
 
 /** The organiser (or an admin) can delete a league. Its games stay in everyone's history. */
@@ -114,8 +166,8 @@ export async function deleteLeague(db: Db, me: string, id: string, admin: boolea
 export async function leagueDetail(db: Db, me: string, id: string) {
   const l = await loadLeague(db, id);
   const members = (
-    await db.query<{ user_id: string; name: string; joined_at: Date }>(
-      `select m.user_id, u.display_name as name, m.joined_at from league_members m join users u on u.id = m.user_id
+    await db.query<{ user_id: string; name: string; joined_at: Date; team_id: string | null }>(
+      `select m.user_id, u.display_name as name, m.joined_at, m.team_id from league_members m join users u on u.id = m.user_id
         where m.league_id = $1 order by m.joined_at, u.id`,
       [id],
     )
@@ -153,16 +205,76 @@ export async function leagueDetail(db: Db, me: string, id: string) {
   const table = new Map(
     members.map((m) => [m.user_id, { name: m.name, points: 0, pinsWithHandicap: 0, games: [] as number[], highGame: 0, highSeries: 0 }]),
   );
-  type Played = { id: string; score: number }[];
+  type Played = { id: string; score: number; bowler?: string }[];
   const weeks: {
     week: number;
     pairs: { a: string; b: string | null; pointsA: number; pointsB: number; gamesA: Played; gamesB: Played }[];
   }[] = [];
+  /** A bowler's own figures (and, in individual leagues, points). */
+  const tally = (u: string, e: WeekEntry, pts: number) => {
+    const row = table.get(u)!;
+    row.points += pts;
+    row.pinsWithHandicap += e.games.reduce((x, y) => x + y + e.handicap, 0);
+    row.games.push(...e.games);
+    row.highGame = Math.max(row.highGame, ...e.games, 0);
+    if (e.games.length === l.games_per_week)
+      row.highSeries = Math.max(
+        row.highSeries,
+        e.games.reduce((x, y) => x + y, 0),
+      );
+  };
+  // Team leagues.
+  const teams = l.team_size
+    ? (await db.query<{ id: string; name: string }>(`select id, name from league_teams where league_id = $1 order by created_at, id`, [id]))
+        .rows
+    : [];
+  const teamTable = new Map(teams.map((t) => [t.id, { name: t.name, points: 0, pinsWithHandicap: 0 }]));
   for (let w = 1; w <= lastWeek; w++) {
     const entry = (user: string): WeekEntry => {
       const avg = averageBefore(user, w);
       return { games: scoresIn(user, w), handicap: handicap(avg, l.handicap_base, l.handicap_pct), average: avg };
     };
+    if (l.team_size) {
+      const bowling = members.filter((m) => m.team_id && inWeek(l, m.joined_at, w));
+      const roster = (t: string) => bowling.filter((m) => m.team_id === t);
+      const weekOver = w < current;
+      const pairs = roundRobin(
+        teams.filter((t) => roster(t.id).length > 0).map((t) => t.id),
+        w,
+      ).map(([a, b]) => {
+        const sides = [a, b].map((t) => (t ? roster(t).map((m) => ({ user: m.user_id, name: m.name, e: entry(m.user_id) })) : []));
+        const ea = teamEntry(
+          sides[0].map((x) => x.e),
+          l.games_per_week,
+          weekOver,
+        );
+        const eb = b
+          ? teamEntry(
+              sides[1].map((x) => x.e),
+              l.games_per_week,
+              weekOver,
+            )
+          : null;
+        const [pa, pb] = matchPoints(ea, eb, l.games_per_week);
+        for (const [t, e, pts] of [[a, ea, pa], ...(b && eb ? [[b, eb, pb]] : [])] as [string, WeekEntry, number][]) {
+          const row = teamTable.get(t)!;
+          row.points += pts;
+          row.pinsWithHandicap += e.games.reduce((x, y) => x + y + e.handicap, 0);
+        }
+        for (const side of sides) for (const x of side) tally(x.user, x.e, 0);
+        const played = (side: (typeof sides)[number]) => side.flatMap((x) => gamesIn(x.user, w).map((g) => ({ ...g, bowler: x.name })));
+        return {
+          a: teamTable.get(a)!.name,
+          b: b ? teamTable.get(b)!.name : null,
+          pointsA: pa,
+          pointsB: pb,
+          gamesA: played(sides[0]),
+          gamesB: played(sides[1]),
+        };
+      });
+      weeks.push({ week: w, pairs });
+      continue;
+    }
     const pairs = roundRobin(
       members.filter((m) => inWeek(l, m.joined_at, w)).map((m) => m.user_id),
       w,
@@ -170,18 +282,7 @@ export async function leagueDetail(db: Db, me: string, id: string) {
       const ea = entry(a);
       const eb = b ? entry(b) : null;
       const [pa, pb] = matchPoints(ea, eb, l.games_per_week);
-      for (const [u, e, pts] of [[a, ea, pa], ...(b && eb ? [[b, eb, pb]] : [])] as [string, WeekEntry, number][]) {
-        const row = table.get(u)!;
-        row.points += pts;
-        row.pinsWithHandicap += e.games.reduce((x, y) => x + y + e.handicap, 0);
-        row.games.push(...e.games);
-        row.highGame = Math.max(row.highGame, ...e.games, 0);
-        if (e.games.length === l.games_per_week)
-          row.highSeries = Math.max(
-            row.highSeries,
-            e.games.reduce((x, y) => x + y, 0),
-          );
-      }
+      for (const [u, e, pts] of [[a, ea, pa], ...(b && eb ? [[b, eb, pb]] : [])] as [string, WeekEntry, number][]) tally(u, e, pts);
       return {
         a: table.get(a)!.name,
         b: b ? table.get(b)!.name : null,
@@ -209,6 +310,16 @@ export async function leagueDetail(db: Db, me: string, id: string) {
   const isMember = members.some((m) => m.user_id === me);
   const mine = members.find((m) => m.user_id === me);
   const finished = current > l.weeks;
+  const teamStandings = [...teamTable.entries()]
+    .map(([teamId, r]) => ({
+      id: teamId,
+      name: r.name,
+      points: r.points,
+      pinsWithHandicap: r.pinsWithHandicap,
+      isYours: members.some((m) => m.user_id === me && m.team_id === teamId),
+      members: members.filter((m) => m.team_id === teamId).map((m) => m.name),
+    }))
+    .sort((a, b) => b.points - a.points || b.pinsWithHandicap - a.pinsWithHandicap);
   const anyGames = standings.some((r) => r.points > 0 || r.pinsWithHandicap > 0);
   const myThisWeek = games.filter((g) => g.owner_id === me && g.league_week === current);
   return {
@@ -227,7 +338,10 @@ export async function leagueDetail(db: Db, me: string, id: string) {
     /** False for a member who joined this week: they start next week. */
     inThisWeek: !!mine && current >= 1 && current <= l.weeks && inWeek(l, mine.joined_at, current),
     finished,
-    champion: finished && anyGames ? standings[0].name : null,
+    champion: finished && anyGames ? (l.team_size ? (teamStandings[0]?.name ?? null) : standings[0].name) : null,
+    /** Team leagues: bowlers per team, the teams (with room or not) and their standings. */
+    teamSize: l.team_size,
+    teams: l.team_size ? teamStandings.map((t) => ({ ...t, full: t.members.length >= l.team_size! })) : null,
     /** Every week so far, newest first. */
     history: [...weeks].reverse(),
     myHandicap:

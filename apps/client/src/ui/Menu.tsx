@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { account } from '../net/account';
 import { api } from '../net/api';
+import { install, installPrompt } from '../net/install';
 import { liveRoom } from '../net/live';
 import { loadLocalGame } from '../net/localGame';
 import { AccountBar } from './AccountBar';
@@ -70,6 +71,7 @@ export function Menu({ onResume, onRejoin }: { onResume: () => void; onRejoin?: 
         )}
         {signedIn && <button onClick={() => navigate('records')}>🏅 Honor board</button>}
         {isAdmin && <button onClick={() => navigate('admin')}>Admin: player list</button>}
+        {installPrompt.value && <button onClick={() => void install()}>📲 Install the app</button>}
         <div class="menu-row">
           <button onClick={() => navigate('settings')}>Settings</button>
           <button onClick={() => navigate('help')}>How to play</button>

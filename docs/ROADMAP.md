@@ -1,23 +1,18 @@
 # Roadmap
 
-| Phase                            | Scope                                                                                                                                                                                                     | Status  |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| **1. Playable core**             | 3D lane, timing meter, ball physics with oil, pin action, ten-pin scoring, bumpers, sound toggle, celebrations, pass-and-play for 1-4                                                                     | ✅ Done |
-| **2. Accounts and saves**        | Email sign-in through Cloudflare Access, profiles, every game and stat saved (PostgreSQL), admin player list                                                                                              | ✅ Done |
-| **3. Lane science and pro shop** | Real market balls with published specs, drilling layouts, surface grit, named oil patterns, lane topography, physics v2 (rigid-body ball)                                                                 | ✅ Done |
-| **4. Career mode**               | Six tiers from league night to a pro tour; XP and attributes; prize money buys and maintains equipment                                                                                                    | ✅ Done |
-| **5. Challenges**                | Spare drills, pin-target challenges, daily challenge, leaderboards                                                                                                                                        | ✅ Done |
-| **6. Online multiplayer**        | Live rooms (up to four bowlers, each on their own device) and duels ("bowl now, compare later"); scores computed by the server                                                                            | ✅ Done |
-| **7. Leagues and tournaments**   | Weekly handicap leagues (round-robin, 2+1 points, standings) and knockout tournaments (seeded by average, byes, optional handicap, walkovers); season results and champions; menu badge for games to bowl | ✅ Done |
-| **8. Realism**                   | Your real consistency (shot-to-shot spread from sensor numbers); ball wear and maintenance (resurface, de-oil); lane pairs and an oil map; spare system coach                                             | ✅ Done |
-| **9. Replays and tools**         | Replays of any saved game (shareable links); ball test drive in the Ball wall; watching live games in progress; watch finished duel, league and tournament games                                          | ✅ Done |
-| **10. Social**                   | Turn notifications (browser push: duels, league weeks, tournament matches); honor board and house records; shareable score cards; stepladder tournaments (qualifying + TV-style final)                    | ✅ Done |
-
-Next:
-
-| Phase              | Features                                                                             |
-| ------------------ | ------------------------------------------------------------------------------------ |
-| **11. Big builds** | Team leagues; a visible bowler on the approach; install as an app (offline practice) |
+| Phase                            | Scope                                                                                                                                                                                                              | Status  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| **1. Playable core**             | 3D lane, timing meter, ball physics with oil, pin action, ten-pin scoring, bumpers, sound toggle, celebrations, pass-and-play for 1-4                                                                              | ✅ Done |
+| **2. Accounts and saves**        | Email sign-in through Cloudflare Access, profiles, every game and stat saved (PostgreSQL), admin player list                                                                                                       | ✅ Done |
+| **3. Lane science and pro shop** | Real market balls with published specs, drilling layouts, surface grit, named oil patterns, lane topography, physics v2 (rigid-body ball)                                                                          | ✅ Done |
+| **4. Career mode**               | Six tiers from league night to a pro tour; XP and attributes; prize money buys and maintains equipment                                                                                                             | ✅ Done |
+| **5. Challenges**                | Spare drills, pin-target challenges, daily challenge, leaderboards                                                                                                                                                 | ✅ Done |
+| **6. Online multiplayer**        | Live rooms (up to four bowlers, each on their own device) and duels ("bowl now, compare later"); scores computed by the server                                                                                     | ✅ Done |
+| **7. Leagues and tournaments**   | Weekly handicap leagues (round-robin, 2+1 points, standings) and knockout tournaments (seeded by average, byes, optional handicap, walkovers); season results and champions; menu badge for games to bowl          | ✅ Done |
+| **8. Realism**                   | Your real consistency (shot-to-shot spread from sensor numbers); ball wear and maintenance (resurface, de-oil); lane pairs and an oil map; spare system coach                                                      | ✅ Done |
+| **9. Replays and tools**         | Replays of any saved game (shareable links); ball test drive in the Ball wall; watching live games in progress; watch finished duel, league and tournament games                                                   | ✅ Done |
+| **10. Social**                   | Turn notifications (browser push: duels, league weeks, tournament matches); honor board and house records; shareable score cards; stepladder tournaments (qualifying + TV-style final)                             | ✅ Done |
+| **11. Big builds**               | Team leagues (teams of 2-5, team handicap, blinds, team standings); an animated bowler on the approach, driven by the timing meter; install as an app (manifest, icons, offline practice through a service worker) | ✅ Done |
 
 Since the phases:
 

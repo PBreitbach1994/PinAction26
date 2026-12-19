@@ -194,8 +194,14 @@ export const createLeagueSchema = z
     startDate: z.iso.date(),
     handicapBase: z.number().int().min(150).max(300).default(220),
     handicapPct: z.number().int().min(0).max(100).default(90),
+    /** Teams of this many bowlers (none: an individual league); the organiser's team name. */
+    teamSize: z.number().int().min(2).max(5).nullish(),
+    teamName: name(30).optional(),
   })
-  .strict();
+  .strict()
+  .refine((l) => !l.teamSize || !!l.teamName, { message: 'Name your team', path: ['teamName'] });
+/** Joining a team league: an existing team, or a new one by name. */
+export const joinLeagueSchema = z.object({ teamId: z.uuid().optional(), teamName: name(30).optional() }).strict();
 export const createTournamentSchema = z
   .object({ name: name(40), patternId, handicap: z.boolean().default(false), format: z.enum(['bracket', 'stepladder']).default('bracket') })
   .strict();

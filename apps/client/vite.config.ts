@@ -1,11 +1,12 @@
 import { defineConfig } from 'vite';
 import { rapierWasm } from './build/rapierWasm.ts';
+import { serviceWorker } from './build/serviceWorker.ts';
 
 export default defineConfig({
   oxc: {
     jsx: { runtime: 'automatic', importSource: 'preact' },
   },
-  plugins: [rapierWasm()],
+  plugins: [rapierWasm(), serviceWorker()],
   build: {
     target: 'es2022',
     // three.js and the physics engine's JavaScript side (the engine itself is a separate .wasm).

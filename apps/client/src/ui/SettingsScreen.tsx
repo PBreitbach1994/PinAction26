@@ -34,6 +34,10 @@ export function SettingsScreen() {
         <input type="checkbox" checked={s.showOil} onChange={(e) => updateSettings({ showOil: e.currentTarget.checked })} />
         Show oil pattern on the lane
       </label>
+      <label class="check">
+        <input type="checkbox" checked={s.showBowler} onChange={(e) => updateSettings({ showBowler: e.currentTarget.checked })} />
+        Show the bowler on the approach
+      </label>
       <label>
         Graphics
         <select value={s.quality} onChange={(e) => updateSettings({ quality: e.currentTarget.value as 'low' | 'high' })}>

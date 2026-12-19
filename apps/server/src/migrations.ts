@@ -294,4 +294,19 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table leagues add column notified_week smallint not null default 0;
     `,
   },
+  {
+    name: '013_team_leagues',
+    sql: `
+      -- Team leagues: teams of team_size bowlers (null: an individual league).
+      alter table leagues add column team_size smallint check (team_size between 2 and 5);
+      create table league_teams (
+        id uuid primary key default gen_random_uuid(),
+        league_id uuid not null references leagues(id) on delete cascade,
+        name text not null,
+        created_at timestamptz not null default now()
+      );
+      create unique index league_teams_name on league_teams (league_id, lower(name));
+      alter table league_members add column team_id uuid references league_teams(id) on delete set null;
+    `,
+  },
 ];

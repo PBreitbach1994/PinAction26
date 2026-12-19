@@ -5,6 +5,7 @@ import {
   type BracketMatch,
   type LeagueDetail,
   type LeagueSummary,
+  type LeagueTeam,
   type TournamentDetail,
   type TournamentSummary,
   type TournamentFormat,
@@ -80,6 +81,7 @@ export function Leagues({
                 <div class="muted small">
                   {getOilPattern(l.patternId).name} · {l.gamesPerWeek} {l.gamesPerWeek === 1 ? 'game' : 'games'} a week · {l.members}{' '}
                   {l.members === 1 ? 'bowler' : 'bowlers'}
+                  {l.teamSize ? ` · teams of ${l.teamSize}` : ''}
                 </div>
               </div>
               <div class="challenge-best small">{weekLabel(l)}</div>
@@ -92,6 +94,8 @@ export function Leagues({
                 <button
                   class="primary"
                   onClick={async () => {
+                    // A team league: pick (or start) a team on the league's page.
+                    if (l.teamSize) return setOpen(l.id);
                     try {
                       await api.joinLeague(l.id);
                       setOpen(l.id);
@@ -126,6 +130,8 @@ function NewLeagueForm({ onCancel, onCreated }: { onCancel: () => void; onCreate
     startDate: today(),
     handicapBase: 220,
     handicapPct: 90,
+    teamSize: 0,
+    teamName: '',
   });
   const [message, setMessage] = useState<Msg>(null);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm({ ...form, [k]: v });
@@ -141,7 +147,8 @@ function NewLeagueForm({ onCancel, onCreated }: { onCancel: () => void; onCreate
       onSubmit={async (e) => {
         e.preventDefault();
         try {
-          onCreated(await api.createLeague(form));
+          const { teamSize, teamName, ...rest } = form;
+          onCreated(await api.createLeague(teamSize ? { ...rest, teamSize, teamName } : rest));
         } catch (err) {
           setMessage(errorOf(err));
         }
@@ -159,6 +166,29 @@ function NewLeagueForm({ onCancel, onCreated }: { onCancel: () => void; onCreate
         />
       </label>
       <PatternSelect value={form.patternId} onChange={(v) => set('patternId', v)} label="League oil pattern" />
+      <label>
+        Teams
+        <select value={String(form.teamSize)} onChange={(e) => set('teamSize', Number(e.currentTarget.value))} aria-label="League teams">
+          <option value="0">No teams: everyone bowls for themselves</option>
+          {[2, 3, 4, 5].map((n) => (
+            <option value={String(n)} key={n}>
+              Teams of {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      {form.teamSize > 0 && (
+        <label>
+          Your team's name
+          <input
+            value={form.teamName}
+            maxLength={30}
+            required
+            onInput={(e) => set('teamName', e.currentTarget.value)}
+            placeholder="Pin Pals"
+          />
+        </label>
+      )}
       {num('gamesPerWeek', 'Games a week', 1, 5)}
       {num('weeks', 'Weeks', 1, 52)}
       <label>
@@ -208,7 +238,7 @@ function LeagueView({
         {getOilPattern(l.patternId).name} · {weekLabel(l)} · {l.gamesPerWeek} {l.gamesPerWeek === 1 ? 'game' : 'games'} a week ·{' '}
         {l.handicapPct ? `handicap ${l.handicapPct}% of ${l.handicapBase}` : 'scratch'}
       </p>
-      {!l.isMember && running && (
+      {!l.isMember && running && !l.teamSize && (
         <button
           class="primary"
           onClick={async () => {
@@ -222,6 +252,21 @@ function LeagueView({
         >
           Join this league
         </button>
+      )}
+      {l.teams && (
+        <Teams
+          teams={l.teams}
+          size={l.teamSize!}
+          canJoin={!l.isMember && running}
+          onJoin={async (team) => {
+            try {
+              await api.joinLeague(id, team);
+              await load();
+            } catch (e) {
+              setMessage(errorOf(e));
+            }
+          }}
+        />
       )}
       {l.champion && <p class="champion">🏆 League champion: {l.champion}</p>}
       {l.isMember && running && !l.inThisWeek && (
@@ -578,6 +623,81 @@ function TournamentView({
   );
 }
 
+/** Team league: the teams (standings), and joining one or starting a new one. */
+function Teams({
+  teams,
+  size,
+  canJoin,
+  onJoin,
+}: {
+  teams: LeagueTeam[];
+  size: number;
+  canJoin: boolean;
+  onJoin: (t: { teamId?: string; teamName?: string }) => void;
+}) {
+  const [name, setName] = useState('');
+  return (
+    <section class="league-teams">
+      <h4>Teams (of {size})</h4>
+      <table class="league-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Team</th>
+            <th>Points</th>
+            <th>Pins+hdcp</th>
+            {canJoin && <th />}
+          </tr>
+        </thead>
+        <tbody>
+          {teams.map((t, i) => (
+            <tr key={t.id} class={t.isYours ? 'you' : ''}>
+              <td>{i + 1}</td>
+              <td>
+                <b>{t.name}</b>
+                <div class="muted small">{t.members.join(', ')}</div>
+              </td>
+              <td>{t.points}</td>
+              <td>{t.pinsWithHandicap}</td>
+              {canJoin && (
+                <td>
+                  {t.full ? (
+                    <span class="muted small">full</span>
+                  ) : (
+                    <button class="small primary" onClick={() => onJoin({ teamId: t.id })} aria-label={`Join ${t.name}`}>
+                      Join
+                    </button>
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {canJoin && (
+        <form
+          class="join-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim()) onJoin({ teamName: name.trim() });
+          }}
+        >
+          <input
+            value={name}
+            maxLength={30}
+            placeholder="New team name"
+            aria-label="New team name"
+            onInput={(e) => setName(e.currentTarget.value)}
+          />
+          <button type="submit" class="primary" disabled={!name.trim()}>
+            Start a team
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 /** Stepladder qualifying: everyone's game, best first; the top five make the final. */
 function Qualifying({ t, onClose }: { t: TournamentDetail; onClose?: () => void }) {
   const q = t.qualifying ?? [];
@@ -626,14 +746,15 @@ function Qualifying({ t, onClose }: { t: TournamentDetail; onClose?: () => void 
 }
 
 /** A bowler's finished games in a league week, each with a watch button. */
-function PlayedGames({ name, games }: { name: string; games?: { id: string; score: number }[] }) {
+function PlayedGames({ name, games }: { name: string; games?: { id: string; score: number; bowler?: string }[] }) {
   if (!games?.length) return null;
   return (
     <div class="played-games small muted">
       {name}:{' '}
       {games.map((g, i) => (
         <span key={g.id}>
-          {g.score} <WatchButton gameId={g.id} label={`Watch ${name}'s game ${i + 1}`} />{' '}
+          {g.bowler ? `${g.bowler} ` : ''}
+          {g.score} <WatchButton gameId={g.id} label={`Watch ${g.bowler ?? name}'s game ${i + 1}`} />{' '}
         </span>
       ))}
     </div>

@@ -168,3 +168,34 @@ export function stepladder<T>(qualifiers: T[]): { round: number; player1: T | nu
 export function stepladderRoundName(round: number, rounds: number): string {
   return round === rounds ? 'Title match' : `Match ${round}`;
 }
+
+/** A missing bowler's score in a team game, as in real leagues: their average less ten. */
+export const BLIND_PENALTY = 10;
+
+/**
+ * A team's week, for `matchPoints`: game g is the sum of its bowlers' game g
+ * and the team handicap is the sum of theirs. A team game counts once every
+ * bowler has bowled it; when the week is over, a bowler who didn't counts
+ * as a blind (their average less ten).
+ */
+export function teamEntry(members: WeekEntry[], gamesPerWeek: number, weekOver: boolean): WeekEntry {
+  const games: number[] = [];
+  for (let g = 0; g < gamesPerWeek; g++) {
+    let total = 0;
+    let complete = members.length > 0;
+    for (const m of members) {
+      const s = m.games[g];
+      if (s != null) total += s;
+      else if (weekOver) total += Math.max(0, (m.average ?? 0) - BLIND_PENALTY);
+      else complete = false;
+    }
+    if (!complete) break;
+    games.push(total);
+  }
+  const avgs = members.map((m) => m.average);
+  return {
+    games,
+    handicap: members.reduce((s, m) => s + m.handicap, 0),
+    average: avgs.some((a) => a == null) && avgs.every((a) => a == null) ? null : avgs.reduce<number>((s, a) => s + (a ?? 0), 0),
+  };
+}

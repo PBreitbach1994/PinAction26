@@ -7,7 +7,7 @@ import { LiveRooms } from './live';
 import { inlineReplayer, type Replayer } from './replayer';
 import { onlineTodo } from './todo';
 import { notify, Push } from './push';
-import { pushSubscriptionSchema, pushEndpointSchema } from './schemas';
+import { joinLeagueSchema, pushSubscriptionSchema, pushEndpointSchema } from './schemas';
 import { honorsAndStats, houseRecords } from './honors';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
@@ -391,7 +391,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
   app.post('/api/leagues/:id/join', async (req, reply) => {
     const user = await requireUser(req);
-    await leagues.joinLeague(opts.pool, user.id, gameIdSchema.parse(req.params).id);
+    await leagues.joinLeague(opts.pool, user.id, gameIdSchema.parse(req.params).id, joinLeagueSchema.parse(req.body ?? {}));
     return reply.status(204).send();
   });
   app.post('/api/leagues/:id/leave', async (req, reply) => {

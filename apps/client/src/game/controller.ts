@@ -46,6 +46,7 @@ import {
   type BowlSession,
   type ClientPlayer,
 } from './session';
+import { swingPose } from '../render/bowler';
 import type { LiveRoom, LiveShot } from '../net/live';
 
 export type { ClientPlayer, BagBall } from './session';
@@ -287,6 +288,9 @@ export class GameController {
     this.remoteShot = shot;
     this.sim.setPins(s.placementsForNextBall());
     this.scene.setBall(shot.throw.ballId);
+    // Their bowler, just released at the foul line.
+    this.scene.bowlerStance(handBoardToX(shot.throw.laydownBoard, shot.throw.hand), shot.throw.hand);
+    this.scene.bowlerSwing({ progress: 1, arm: 0, released: true });
     this.sim.throwBall(shot.throw);
     this.accumulator = 0;
     this.fastForward = false;
@@ -496,6 +500,7 @@ export class GameController {
     const a = game.aim.value;
     const hand = this.player.hand;
     this.scene.holdBall(handBoardToX(a.laydownBoard, hand));
+    this.scene.bowlerStance(handBoardToX(a.laydownBoard, hand), hand);
     this.scene.setAim(a.laydownBoard, a.targetBoard, hand, settings.value.showAimLine);
     this.scene.setOil(s.oil, settings.value.showOil);
   }
@@ -528,6 +533,7 @@ export class GameController {
       this.meter.click();
       game.phase.value = 'swinging';
       this.scene.setAim(game.aim.value.laydownBoard, game.aim.value.targetBoard, this.player.hand, false);
+      this.scene.setCamera('approach');
       sound.tick(1);
     } else if (phase === 'swinging') {
       const done = this.meter.click();
@@ -588,6 +594,7 @@ export class GameController {
     const release = releaseQuality(r.releaseError, bowlerFor(this.player).accuracy);
     const params = this.vary(this.throwFor(r.power, release), release);
     this.pendingThrow = { params, release, power: r.power };
+    this.scene.bowlerSwing({ progress: 1, arm: 0, released: true });
     this.sim.throwBall(params);
     this.accumulator = 0;
     game.phase.value = 'rolling';
@@ -648,6 +655,7 @@ export class GameController {
         speedMph: powerToSpeed(power, bowlerFor(this.player).speedRange),
       };
       if (ended) this.release();
+      else this.scene.bowlerSwing(swingPose(this.meter.phase, this.meter.position, this.meter.power));
     }
     if (phase === 'rolling') {
       this.accumulator += dt * (this.fastForward ? 3 : 1);
@@ -677,6 +685,7 @@ export class GameController {
       this.scene.syncBall(this.sim.ballPose());
       this.scene.syncPins(this.sim.pinPoses());
     }
+    this.scene.bowlerTick(dt);
     const ballPose = phase === 'rolling' ? this.sim.ballPose() : null;
     this.scene.updateCamera(dt, ballPose?.position ?? null);
     this.scene.render();

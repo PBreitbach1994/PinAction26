@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   average,
   stepladder,
+  teamEntry,
   stepladderRoundName,
   bracketOrder,
   bracketSize,
@@ -122,5 +123,33 @@ describe('stepladder finals', () => {
     ]);
     expect(stepladder(['A', 'B'])).toEqual([{ round: 1, player1: 'B', player2: 'A' }]);
     expect(stepladder(['A'])).toEqual([]);
+  });
+});
+
+describe('team leagues', () => {
+  const amy = { games: [200, 180], handicap: 10, average: 190 };
+  const bob = { games: [150], handicap: 40, average: 160 };
+  it('a team game is the sum of its bowlers; the team handicap is the sum of theirs', () => {
+    expect(teamEntry([amy, { ...bob, games: [150, 170] }], 2, false)).toEqual({ games: [350, 350], handicap: 50, average: 350 });
+  });
+  it('during the week, a game counts once everyone has bowled it', () => {
+    expect(teamEntry([amy, bob], 2, false).games).toEqual([350]);
+  });
+  it('after the week, a missing bowler is a blind: their average less ten', () => {
+    expect(teamEntry([amy, bob], 2, true).games).toEqual([350, 180 + 150]);
+    expect(teamEntry([amy, { games: [], handicap: 0, average: null }], 1, true).games).toEqual([200]);
+  });
+  it('teams score points like bowlers do', () => {
+    const a = teamEntry([amy, { ...bob, games: [150, 170] }], 2, true);
+    const b = teamEntry(
+      [
+        { games: [190, 190], handicap: 0, average: 190 },
+        { games: [190, 190], handicap: 0, average: 190 },
+      ],
+      2,
+      true,
+    );
+    // 350+50 v 380 twice: team a wins both games and the series.
+    expect(matchPoints(a, b, 2)).toEqual([3, 0]);
   });
 });
