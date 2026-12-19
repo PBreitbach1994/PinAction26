@@ -204,3 +204,13 @@ export const matchParams = z.object({ id: z.uuid(), matchId: z.uuid() });
 export const walkoverSchema = z.object({ winner: z.union([z.literal(1), z.literal(2)]) }).strict();
 
 export const careerReleaseSchema = z.object({ release: releaseSchema.nullable() }).strict();
+
+/** A browser push subscription (PushSubscription.toJSON()). Push services are https only. */
+export const pushSubscriptionSchema = z
+  .object({
+    endpoint: z.url({ protocol: /^https$/ }).max(1000),
+    expirationTime: z.number().nullish(),
+    keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }).strict(),
+  })
+  .strict();
+export const pushEndpointSchema = z.object({ endpoint: z.string().max(1000) }).strict();

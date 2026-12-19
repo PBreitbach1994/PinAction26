@@ -5,6 +5,7 @@ import { loadConfig } from './config';
 import { createPool, migrate } from './db';
 import { workerReplayer } from './replayer';
 import { CloudflareSync, cloudflareListClient, cloudflarePolicyClient } from './cloudflare';
+import { leagueWeekNotices, Push } from './push';
 
 async function main() {
   const config = loadConfig();
@@ -61,7 +62,22 @@ async function main() {
   const fromSource = import.meta.url.endsWith('.ts');
   const replayer = workerReplayer({ workerUrl: new URL(fromSource ? './replayWorker.ts' : './replay-worker.mjs', import.meta.url) });
 
+  // Turn notifications: send the outbox every few seconds; check for new league weeks every 10 minutes.
+  const push = await new Push(pool, {
+    subject: process.env.PUSH_SUBJECT || 'https://github.com/PBreitbach1994/PinAction26',
+    log: (m) => console.warn(m),
+  }).init();
+  const tick = (f: () => Promise<unknown>, what: string) => () => void f().catch((e: Error) => console.warn(`${what}: ${e.message}`));
+  setInterval(
+    tick(() => push.flush(), 'Sending notifications'),
+    5_000,
+  ).unref();
+  const leagueTick = tick(() => leagueWeekNotices(pool), 'League week notices');
+  leagueTick();
+  setInterval(leagueTick, 10 * 60_000).unref();
+
   const app = buildApp({
+    push,
     replayer,
     cloudflare,
     pool,

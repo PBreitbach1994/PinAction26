@@ -6,6 +6,8 @@ import * as tournaments from './tournaments';
 import { LiveRooms } from './live';
 import { inlineReplayer, type Replayer } from './replayer';
 import { onlineTodo } from './todo';
+import { notify, Push } from './push';
+import { pushSubscriptionSchema, pushEndpointSchema } from './schemas';
 import { honorsAndStats, houseRecords } from './honors';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
@@ -63,6 +65,8 @@ export interface AppOptions {
   policy: AccessPolicy;
   /** Keeps the Cloudflare Access email list in sync (optional). */
   cloudflare?: CloudflareSync;
+  /** Turn notifications (browser push). */
+  push?: Push;
   /** How long a live game waits for a disconnected bowler before counting their balls as misses. */
   liveForfeitAfterMs?: number;
   /** How long the house records are cached (tests use 0). */
@@ -442,6 +446,36 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await tournaments.awardWalkover(opts.pool, user.id, id, matchId, winner, user.admin);
     return reply.status(204).send();
   });
+  // --- Turn notifications ---
+  const push = opts.push ?? new Push(opts.pool, { subject: 'https://github.com/PBreitbach1994/PinAction26' });
+  let pushReady: Promise<Push> | null = null;
+  const ready = () => (pushReady ??= push.init().catch((e: Error) => ((pushReady = null), Promise.reject(e))));
+  app.get('/api/push', async (req) => {
+    const user = await requireUser(req);
+    const p = await ready();
+    return { publicKey: p.publicKey, devices: await p.devices(user.id) };
+  });
+  app.post('/api/push/subscribe', async (req, reply) => {
+    const user = await requireUser(req);
+    await (await ready()).subscribe(user.id, pushSubscriptionSchema.parse(req.body));
+    return reply.status(204).send();
+  });
+  app.post('/api/push/unsubscribe', async (req, reply) => {
+    const user = await requireUser(req);
+    await (await ready()).unsubscribe(user.id, pushEndpointSchema.parse(req.body).endpoint);
+    return reply.status(204).send();
+  });
+  app.post('/api/push/test', async (req) => {
+    const user = await requireUser(req);
+    const p = await ready();
+    await notify(opts.pool, [user.id], {
+      title: 'PinAction26',
+      body: "Notifications are on. We'll tell you when it's your turn.",
+      url: '/',
+    });
+    return { sent: await p.flush() };
+  });
+
   app.get('/api/online/todo', async (req) => {
     const user = await requireUser(req);
     return { todo: await onlineTodo(opts.pool, user.id) };

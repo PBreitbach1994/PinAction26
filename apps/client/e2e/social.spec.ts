@@ -42,3 +42,42 @@ test('the honor board shows everyone’s records and honor scores, and a 300 mak
   expect((await download).suggestedFilename()).toBe('pinaction26-300-game.png');
   expect(errors).toEqual([]);
 });
+
+test('turn notifications: switching them on registers the service worker and this device with the server', async ({ page, context }) => {
+  await context.grantPermissions(['notifications']);
+  // A browser here can't reach a real push service: stand in for one.
+  await page.addInitScript(() => {
+    let sub: unknown = null;
+    const fake = {
+      endpoint: 'https://push.example.com/e2e-device',
+      options: { applicationServerKey: null },
+      toJSON: () => ({ endpoint: 'https://push.example.com/e2e-device', keys: { p256dh: 'BKey', auth: 'auth' } }),
+      unsubscribe: async () => ((sub = null), true),
+    };
+    PushManager.prototype.subscribe = async function () {
+      sub = fake;
+      return fake as unknown as PushSubscription;
+    };
+    PushManager.prototype.getSubscription = async function () {
+      return sub as PushSubscription | null;
+    };
+    // Headless browsers always report notifications as blocked.
+    Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
+    Notification.requestPermission = async () => 'granted';
+  });
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Turn on notifications' }).click();
+  await expect(page.getByText('On for this device.')).toBeVisible({ timeout: 15_000 });
+  expect(
+    await page.evaluate(
+      async () => !!(await navigator.serviceWorker.getRegistration('/'))?.active || !!(await navigator.serviceWorker.ready),
+    ),
+  ).toBe(true);
+  expect((await (await page.request.get('/api/push')).json()).devices).toBe(1);
+
+  await page.getByRole('button', { name: 'Turn off' }).click();
+  await expect(page.getByRole('button', { name: 'Turn on notifications' })).toBeVisible();
+  expect((await (await page.request.get('/api/push')).json()).devices).toBe(0);
+  expect(errors).toEqual([]);
+});

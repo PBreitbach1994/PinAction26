@@ -346,6 +346,10 @@ export const api = {
   game: (id: string) => request<{ game: GameDetail }>('GET', `/api/games/${id}`).then((r) => r.game),
   createGame: (body: NewGame) => request<{ id: string }>('POST', '/api/games', body).then((r) => r.id),
   /** The reply's `record` is the ball as saved: the server's own replay of the throw. */
+  pushKey: () => request<{ publicKey: string; devices: number }>('GET', '/api/push'),
+  pushSubscribe: (sub: PushSubscriptionJSON) => request<void>('POST', '/api/push/subscribe', sub),
+  pushUnsubscribe: (endpoint: string) => request<void>('POST', '/api/push/unsubscribe', { endpoint }),
+  pushTest: () => request<{ sent: number }>('POST', '/api/push/test'),
   records: () => request<HouseRecords>('GET', '/api/records'),
   liveRooms: () => request<{ rooms: WatchableRoom[] }>('GET', '/api/live/rooms').then((r) => r.rooms),
   replay: (id: string) => request<{ replay: Replay }>('GET', `/api/games/${id}/replay`).then((r) => r.replay),

@@ -266,4 +266,32 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table tournaments add column format text not null default 'bracket' check (format in ('bracket', 'stepladder'));
     `,
   },
+  {
+    name: '012_push',
+    sql: `
+      -- Server keys made on first start (the VAPID key pair for push).
+      create table app_keys (name text primary key, value jsonb not null);
+      -- Each device that turned notifications on.
+      create table push_subscriptions (
+        endpoint text primary key,
+        user_id uuid not null references users(id) on delete cascade,
+        p256dh text not null,
+        auth text not null,
+        created_at timestamptz not null default now()
+      );
+      create index push_subscriptions_user on push_subscriptions (user_id);
+      -- The outbox: written in the same transaction as what it announces.
+      create table notifications (
+        id bigserial primary key,
+        user_id uuid not null references users(id) on delete cascade,
+        title text not null,
+        body text not null,
+        url text not null default '/',
+        tag text,
+        created_at timestamptz not null default now()
+      );
+      -- The last league week its bowlers were told about.
+      alter table leagues add column notified_week smallint not null default 0;
+    `,
+  },
 ];

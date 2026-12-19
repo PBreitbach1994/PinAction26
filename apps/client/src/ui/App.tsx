@@ -156,6 +156,19 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
     navigate('game');
   };
   watchGame.open = (id) => void watchReplay(id);
+  // From a notification: #online opens the Online screen (also sent by the service worker to an open tab).
+  useEffect(() => {
+    const go = (url: string) => {
+      if (new URL(url, location.href).hash === '#online' && account.value.status === 'signed-in') {
+        history.replaceState(null, '', location.pathname);
+        navigate('online');
+      }
+    };
+    go(location.href);
+    const onMessage = (e: MessageEvent<{ type?: string; url?: string }>) => e.data?.type === 'open' && e.data.url && go(e.data.url);
+    navigator.serviceWorker?.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
+  }, [account.value.status]);
   // A shared replay link: #replay=<game id>, once signed in.
   useEffect(() => {
     const m = /^#replay=([0-9a-f-]{36})$/.exec(location.hash);

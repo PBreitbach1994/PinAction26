@@ -3,6 +3,7 @@ import pg from 'pg';
 import type { Replayer } from '../src/replayer';
 import { buildApp } from '../src/app';
 import type { Authenticator } from '../src/auth';
+import { Push, type PushSender } from '../src/push';
 import { migrate } from '../src/db';
 
 /** A server that is already running PostgreSQL (CI service container or local docker). */
@@ -42,19 +43,23 @@ export const CONFIG_ADMIN = 'boss@example.com';
 export async function createTestApp(
   signInConfigured = true,
   playerList = false,
-  extra: { liveForfeitAfterMs?: number; replayer?: Replayer; recordsCacheMs?: number } = {},
+  extra: { liveForfeitAfterMs?: number; replayer?: Replayer; recordsCacheMs?: number; pushSender?: PushSender } = {},
 ) {
   const db = await createTestDb();
+  const { pushSender, ...rest } = extra;
+  const push = new Push(db.pool, { subject: 'https://example.com', sender: pushSender ?? (async () => true) });
   const app = buildApp({
     pool: db.pool,
     authenticate: testAuth,
     signInConfigured,
     policy: { configAdmins: [CONFIG_ADMIN], playerList },
-    ...extra,
+    push,
+    ...rest,
   });
   await app.ready();
   return {
     app,
+    push,
     pool: db.pool,
     async close() {
       await app.close();

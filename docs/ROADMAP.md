@@ -11,13 +11,13 @@
 | **7. Leagues and tournaments**   | Weekly handicap leagues (round-robin, 2+1 points, standings) and knockout tournaments (seeded by average, byes, optional handicap, walkovers); season results and champions; menu badge for games to bowl | ✅ Done |
 | **8. Realism**                   | Your real consistency (shot-to-shot spread from sensor numbers); ball wear and maintenance (resurface, de-oil); lane pairs and an oil map; spare system coach                                             | ✅ Done |
 | **9. Replays and tools**         | Replays of any saved game (shareable links); ball test drive in the Ball wall; watching live games in progress; watch finished duel, league and tournament games                                          | ✅ Done |
+| **10. Social**                   | Turn notifications (browser push: duels, league weeks, tournament matches); honor board and house records; shareable score cards; stepladder tournaments (qualifying + TV-style final)                    | ✅ Done |
 
 Next:
 
-| Phase              | Features                                                                                                    |
-| ------------------ | ----------------------------------------------------------------------------------------------------------- |
-| **10. Social**     | Turn notifications (browser push); center records and honor board; shareable score cards; stepladder finals |
-| **11. Big builds** | Team leagues; a visible bowler on the approach; install as an app (offline practice)                        |
+| Phase              | Features                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| **11. Big builds** | Team leagues; a visible bowler on the approach; install as an app (offline practice) |
 
 Since the phases:
 

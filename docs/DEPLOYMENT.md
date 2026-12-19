@@ -191,6 +191,23 @@ the server adds anyone on the player list that Cloudflare is missing.
 that has **Zero Trust → Edit**) and include that list in your policy; the
 game then edits the list instead of the policy.
 
+## Turn notifications
+
+Players switch notifications on per device in Settings. Nothing to set
+up: the server makes its push key pair on first start and keeps it in the
+database (so devices stay subscribed across updates). The CT needs outbound
+HTTPS to the browsers' push services (fcm.googleapis.com,
+updates.push.services.mozilla.com, web.push.apple.com and similar), which
+a normal home network allows. Notifications need the HTTPS site (the
+Cloudflare Tunnel), not `http://10.0.0.x:8080`.
+
+On iPhone and iPad, Safari only offers notifications to a site added to
+the home screen (Share, then "Add to Home Screen").
+
+Optional: `PUSH_SUBJECT` (an `https://` URL or `mailto:` address) is sent
+to the push services as the contact for this server; it defaults to the
+project's GitHub page.
+
 ## Backups and restore
 
 Nightly dumps are in `/opt/pinaction26/backups` inside the CT (and in your

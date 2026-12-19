@@ -2,6 +2,7 @@ import type { Release } from '@pinaction/core';
 import { firstRound, getOilPattern, handicap, matchWinner, roundCount, roundName, stepladder, stepladderRoundName } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
+import { notify } from './push';
 
 /**
  * Tournaments come in two formats.
@@ -162,6 +163,16 @@ export async function startTournament(pool: Pool, me: string, id: string) {
           e.user_id,
         ]);
       await c.query(`update tournaments set status = 'running' where id = $1`, [id]);
+      await notify(
+        c,
+        seeded.map((e) => e.user_id),
+        {
+          title: `${await nameOf(c, id)} has started`,
+          body: 'Bowl your qualifying game: the top five make the stepladder final.',
+          url: '/#online',
+          tag: `t-${id}`,
+        },
+      );
       return;
     }
     const rounds = roundCount(seeded.length);
@@ -183,6 +194,8 @@ export async function startTournament(pool: Pool, me: string, id: string) {
     await c.query(`update tournaments set status = 'running' where id = $1`, [id]);
     // Byes go straight through.
     for (const [p, [a, b]] of pairs.entries()) if (!a || !b) await advance(c, id, 1, p, (a ?? b)!, rounds);
+    const title = await nameOf(c, id);
+    for (const [a, b] of pairs) if (a && b) await announceMatch(c, id, title, a, b);
   });
 }
 
@@ -196,15 +209,47 @@ async function advance(c: Db, id: string, round: number, position: number, winne
   ]);
   if (round === rounds) {
     await c.query(`update tournaments set status = 'finished', champion_id = $2 where id = $1`, [id, winner]);
+    const entrants = (await c.query<{ user_id: string }>(`select user_id from tournament_entrants where tournament_id = $1`, [id])).rows;
+    const champ = (await c.query<{ name: string }>(`select display_name as name from users where id = $1`, [winner])).rows[0]?.name;
+    await notify(
+      c,
+      entrants.map((e) => e.user_id),
+      { title: `${await nameOf(c, id)}: we have a champion`, body: `🏆 ${champ} won!`, url: '/#online', tag: `t-${id}` },
+    );
     return;
   }
   const col = position % 2 === 0 ? 'player1' : 'player2';
-  await c.query(`update tournament_matches set ${col} = $4 where tournament_id = $1 and round = $2 and position = $3`, [
-    id,
-    round + 1,
-    Math.floor(position / 2),
-    winner,
-  ]);
+  const next = (
+    await c.query<{ player1: string | null; player2: string | null; winner: string | null }>(
+      `update tournament_matches set ${col} = $4 where tournament_id = $1 and round = $2 and position = $3 returning player1, player2, winner`,
+      [id, round + 1, Math.floor(position / 2), winner],
+    )
+  ).rows[0];
+  // The next match is set: tell both bowlers.
+  if (next?.player1 && next.player2 && !next.winner) await announceMatch(c, id, await nameOf(c, id), next.player1, next.player2);
+}
+
+async function nameOf(c: Db, id: string): Promise<string> {
+  return (await c.query<{ name: string }>(`select name from tournaments where id = $1`, [id])).rows[0]?.name ?? 'Tournament';
+}
+
+/** Tells both bowlers their match is ready. */
+async function announceMatch(c: Db, id: string, title: string, a: string, b: string) {
+  const names = new Map(
+    (await c.query<{ id: string; name: string }>(`select id, display_name as name from users where id = any($1)`, [[a, b]])).rows.map(
+      (r) => [r.id, r.name],
+    ),
+  );
+  for (const [me, them] of [
+    [a, b],
+    [b, a],
+  ])
+    await notify(c, [me], {
+      title: `${title}: your match is ready`,
+      body: `You v ${names.get(them) ?? 'your opponent'}. Bowl it when you like.`,
+      url: '/#online',
+      tag: `t-${id}`,
+    });
 }
 
 interface MatchRow {
@@ -350,6 +395,14 @@ async function buildStepladder(c: Db, id: string) {
       m.player1,
       m.player2,
     ]);
+  const title = await nameOf(c, id);
+  await notify(c, order.slice(0, ladder.length + 1), {
+    title: `${title}: you made the final!`,
+    body: 'The stepladder final is set.',
+    url: '/#online',
+    tag: `t-${id}`,
+  });
+  await announceMatch(c, id, title, ladder[0].player1!, ladder[0].player2);
 }
 
 /** The organiser ends stepladder qualifying early: whoever has bowled goes on (top five to the final). */

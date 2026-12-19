@@ -2,6 +2,7 @@ import type { Release } from '@pinaction/core';
 import { getOilPattern } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
+import { notify } from './push';
 
 /**
  * Duels: "bowl now, compare later". A challenger picks an opponent and a
@@ -21,16 +22,25 @@ export async function players(db: Db, me: string, configAdmins: string[], player
   return rows;
 }
 
-export async function createDuel(db: Db, me: string, opponentId: string, patternId: string): Promise<string> {
+export async function createDuel(db: Pool, me: string, opponentId: string, patternId: string): Promise<string> {
   if (opponentId === me) throw new HttpError(422, "You can't challenge yourself");
   if (getOilPattern(patternId).id !== patternId) throw new HttpError(400, 'Unknown pattern');
   const exists = await db.query('select 1 from users where id = $1', [opponentId]);
   if (!exists.rowCount) throw new HttpError(404, 'Player not found');
-  const { rows } = await db.query<{ id: string }>(
-    `insert into duels (challenger_id, opponent_id, pattern_id) values ($1, $2, $3) returning id`,
-    [me, opponentId, patternId],
-  );
-  return rows[0].id;
+  return transaction(db, async (c) => {
+    const { rows } = await c.query<{ id: string }>(
+      `insert into duels (challenger_id, opponent_id, pattern_id) values ($1, $2, $3) returning id`,
+      [me, opponentId, patternId],
+    );
+    const who = (await c.query<{ name: string }>(`select display_name as name from users where id = $1`, [me])).rows[0].name;
+    await notify(c, [opponentId], {
+      title: 'New duel',
+      body: `${who} challenged you to a duel on ${getOilPattern(patternId).name}.`,
+      url: '/#online',
+      tag: `duel-${rows[0].id}`,
+    });
+    return rows[0].id;
+  });
 }
 
 interface DuelRow {
@@ -160,7 +170,36 @@ export async function onDuelGameComplete(c: Db, gameId: string) {
   const { rows } = await c.query<{ duel_id: string | null }>('select duel_id from games where id = $1', [gameId]);
   const duelId = rows[0]?.duel_id;
   if (!duelId) return;
-  const done = await c.query<{ n: number }>(`select count(*)::int as n from games where duel_id = $1 and status = 'complete'`, [duelId]);
-  if (done.rows[0].n >= 2)
-    await c.query(`update duels set status = 'complete', completed_at = now() where id = $1 and status = 'open'`, [duelId]);
+  const done = (
+    await c.query<{ owner_id: string; name: string; score: number }>(
+      `select g.owner_id, p.name, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+        where g.duel_id = $1 and g.status = 'complete' order by g.completed_at`,
+      [duelId],
+    )
+  ).rows;
+  const d = (
+    await c.query<{ challenger_id: string; opponent_id: string }>(`select challenger_id, opponent_id from duels where id = $1`, [duelId])
+  ).rows[0];
+  const tag = `duel-${duelId}`;
+  if (done.length === 1) {
+    const other = done[0].owner_id === d.challenger_id ? d.opponent_id : d.challenger_id;
+    await notify(c, [other], {
+      title: 'Your turn in a duel',
+      body: `${done[0].name} has bowled their game. Your turn!`,
+      url: '/#online',
+      tag,
+    });
+  }
+  if (done.length >= 2) {
+    const updated = await c.query(`update duels set status = 'complete', completed_at = now() where id = $1 and status = 'open'`, [duelId]);
+    if (updated.rowCount) {
+      const [a, b] = done;
+      await notify(c, [a.owner_id], {
+        title: 'Duel result',
+        body: `${b.name} bowled ${b.score}; you bowled ${a.score}.`,
+        url: '/#online',
+        tag,
+      });
+    }
+  }
 }
