@@ -10,6 +10,15 @@
 | **6. Online multiplayer**        | Live rooms (up to four bowlers, each on their own device) and duels ("bowl now, compare later"); scores computed by the server                                                                            | ✅ Done |
 | **7. Leagues and tournaments**   | Weekly handicap leagues (round-robin, 2+1 points, standings) and knockout tournaments (seeded by average, byes, optional handicap, walkovers); season results and champions; menu badge for games to bowl | ✅ Done |
 
+Next (planned December 2026):
+
+| Phase                    | Features                                                                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **8. Realism**           | Your real consistency (shot-to-shot spread from your sensor numbers); ball wear and maintenance (covers dull and soak up oil; resurface and de-oil); lane pairs (alternate lanes each frame) and an oil map; spare system coach |
+| **9. Replays and tools** | Replays of any saved ball; ball test drive in the pro shop; watching live games                                                                                                                                                 |
+| **10. Social**           | Turn notifications (browser push); center records and honor board; shareable score cards; stepladder finals                                                                                                                     |
+| **11. Big builds**       | Team leagues; a visible bowler on the approach; install as an app (offline practice)                                                                                                                                            |
+
 Since the phases:
 
 - Server replays every throw with deterministic physics; pin carry

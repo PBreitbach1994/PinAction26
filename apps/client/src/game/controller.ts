@@ -11,6 +11,7 @@ import {
   Match,
   powerToSpeed,
   releaseQuality,
+  releaseVariation,
   SIM_DT,
   TimingMeter,
   type Aim,
@@ -442,6 +443,24 @@ export class GameController {
     }
   }
 
+  /**
+   * A bowler with a measured spread doesn't throw the same shot twice: speed,
+   * revs, tilt and rotation each vary a little (releaseVariation). Only real
+   * throws vary; the coach plans with the average.
+   */
+  private vary(t: ThrowParams, release: ReleaseQuality): ThrowParams {
+    const spread = this.player.release?.spread;
+    if (!spread) return t;
+    const v = releaseVariation(spread, Math.random);
+    return {
+      ...t,
+      speedMph: t.speedMph + v.speedMph,
+      revRpm: Math.max(0, t.revRpm + v.revRpm * release.revFactor),
+      axisTiltDeg: Math.min(45, Math.max(0, t.axisTiltDeg + v.axisTiltDeg)),
+      axisRotationDeg: Math.min(90, Math.max(0, t.axisRotationDeg + v.axisRotationDeg)),
+    };
+  }
+
   /** The throw the current player would make with a given power and release. */
   private throwFor(power: number, release: ReleaseQuality | null): ThrowParams {
     const player = this.player;
@@ -466,7 +485,7 @@ export class GameController {
   private release() {
     const r = this.meter.result()!;
     const release = releaseQuality(r.releaseError, bowlerFor(this.player).accuracy);
-    const params = this.throwFor(r.power, release);
+    const params = this.vary(this.throwFor(r.power, release), release);
     this.pendingThrow = { params, release, power: r.power };
     this.sim.throwBall(params);
     this.accumulator = 0;

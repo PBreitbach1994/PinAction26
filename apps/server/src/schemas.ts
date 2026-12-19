@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BALLS, BOWLER_STYLES, OIL_PATTERNS, RELEASE_LIMITS } from '@pinaction/core';
+import { BALLS, BOWLER_STYLES, OIL_PATTERNS, RELEASE_LIMITS, SPREAD_LIMITS } from '@pinaction/core';
 
 const ids = <T extends { id: string }>(list: T[]) => list.map((x) => x.id) as [string, ...string[]];
 
@@ -39,6 +39,16 @@ export const releaseSchema = z
     revRpm: z.number().min(RELEASE_LIMITS.revRpm[0]).max(RELEASE_LIMITS.revRpm[1]),
     axisTiltDeg: z.number().min(RELEASE_LIMITS.axisTiltDeg[0]).max(RELEASE_LIMITS.axisTiltDeg[1]),
     axisRotationDeg: z.number().min(RELEASE_LIMITS.axisRotationDeg[0]).max(RELEASE_LIMITS.axisRotationDeg[1]),
+    /** Shot-to-shot variation (one standard deviation), e.g. from several sensor shots. */
+    spread: z
+      .object({
+        speedMph: z.number().min(0).max(SPREAD_LIMITS.speedMph),
+        revRpm: z.number().min(0).max(SPREAD_LIMITS.revRpm),
+        axisTiltDeg: z.number().min(0).max(SPREAD_LIMITS.axisTiltDeg),
+        axisRotationDeg: z.number().min(0).max(SPREAD_LIMITS.axisRotationDeg),
+      })
+      .strict()
+      .nullish(),
   })
   .strict();
 

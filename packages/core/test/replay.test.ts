@@ -5,6 +5,8 @@ import {
   STARTING_ATTRIBUTES,
   implausibleThrow,
   invalidRelease,
+  releaseFromShots,
+  releaseVariation,
   physicalGame,
   initPhysics,
   LaneSim,
@@ -241,5 +243,47 @@ describe('career with your own release', () => {
     // Outside a career, the same release can't grow.
     const pro = careerBowler({ styleId: 'tweener', attributes: { accuracy: 99, power: 99, revs: 99, control: 99 }, release });
     expect(implausibleThrow({ ...TWEENER, speedMph: 17.2, revRpm: pro.revRate, axisTiltDeg: 18, axisRotationDeg: 60 }, me)).toMatch(/rpm/);
+  });
+});
+
+describe('your real consistency', () => {
+  // Two real sensor shots.
+  const shots = [
+    { speedMph: 17.2, revRpm: 405, axisTiltDeg: 18, axisRotationDeg: 60 },
+    { speedMph: 16.9, revRpm: 419, axisTiltDeg: 17, axisRotationDeg: 38 },
+  ];
+
+  it('a release from several shots is their average and spread', () => {
+    const r = releaseFromShots(shots);
+    expect(r).toMatchObject({ speedMph: 17.05, revRpm: 412, axisRotationDeg: 49 });
+    expect(r.spread!.revRpm).toBeCloseTo(9.9, 1);
+    expect(r.spread!.axisRotationDeg).toBeCloseTo(15.6, 1);
+    expect(invalidRelease(r)).toBeNull();
+    expect(releaseFromShots([shots[0]]).spread).toBeUndefined();
+    expect(invalidRelease({ ...r, spread: { ...r.spread!, revRpm: 500 } })).toMatch(/spread/);
+  });
+
+  it('every varied throw passes the server, and throws beyond the spread do not', () => {
+    const release = releaseFromShots(shots);
+    const me = { hand: 'right', styleId: 'tweener', release };
+    const g = physicalGame(me);
+    const rand = seededRandom(42);
+    for (let i = 0; i < 3000; i++) {
+      const v = releaseVariation(release.spread!, rand);
+      const rel = releaseQuality((rand() - 0.5) * 2, 1);
+      const t: ThrowParams = {
+        ...TWEENER,
+        speedMph: powerToSpeed(rand(), g.speedRange) + v.speedMph,
+        revRpm: (g.revRate + v.revRpm) * rel.revFactor,
+        axisTiltDeg: g.axisTilt + v.axisTiltDeg,
+        axisRotationDeg: g.axisRotationDeg + v.axisRotationDeg,
+        launchErrorDeg: rel.launchErrorDeg,
+      };
+      expect(implausibleThrow(t, me), `throw ${i}`).toBeNull();
+      for (const k of ['speedMph', 'revRpm', 'axisTiltDeg', 'axisRotationDeg'] as const)
+        expect(Math.abs(v[k])).toBeLessThanOrEqual(3 * release.spread![k] + 1e-9);
+    }
+    const wild = { ...TWEENER, speedMph: 17.1, revRpm: 412, axisTiltDeg: 18, axisRotationDeg: 49 + 3 * 15.6 + 1 };
+    expect(implausibleThrow(wild, me)).toMatch(/rotation/);
   });
 });

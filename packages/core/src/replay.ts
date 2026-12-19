@@ -1,5 +1,5 @@
 import { getBall } from './balls';
-import { getStyle, physicalGame, type Release } from './bowler';
+import { getStyle, physicalGame, SPREAD_CAP, type Release } from './bowler';
 import { releaseQuality } from './meter';
 import { ATTRIBUTE_MAX, ATTRIBUTE_MIN, releaseGrowth } from './career';
 import { laneSurfaceForLane, LANE_SURFACES, type LaneSurface } from './contact';
@@ -66,8 +66,9 @@ export function implausibleThrow(
   if (t.speedMph < l.speed[0] - eps || t.speedMph > l.speed[1] + eps)
     return `speed ${t.speedMph.toFixed(1)} mph is outside this bowler's range`;
   if (t.revRpm < l.revs[0] - eps || t.revRpm > l.revs[1] + eps) return `${t.revRpm.toFixed(0)} rpm is outside this bowler's range`;
-  if (Math.abs(t.axisTiltDeg - l.axisTilt) > eps) return "axis tilt does not match the bowler's release";
-  if (Math.abs(t.axisRotationDeg - l.axisRotation) > eps) return "axis rotation does not match the bowler's release";
+  if (Math.abs(t.axisTiltDeg - l.axisTilt) > (l.tiltTolerance ?? 0) + eps) return "axis tilt does not match the bowler's release";
+  if (Math.abs(t.axisRotationDeg - l.axisRotation) > (l.rotationTolerance ?? 0) + eps)
+    return "axis rotation does not match the bowler's release";
   if (Math.abs(t.launchErrorDeg) > l.launchError + eps) return 'release error out of range';
   return null;
 }
@@ -85,11 +86,19 @@ export function throwLimits(player: { styleId: string; release?: Release | null 
     // A career bowler's Power and Revs grow from their release (careerBowler).
     const top = opts.career ? releaseGrowth(ATTRIBUTE_MAX) : 0;
     const bottom = opts.career ? Math.min(0, releaseGrowth(ATTRIBUTE_MIN)) : 0;
+    // With a spread, a throw may vary by up to SPREAD_CAP standard deviations.
+    const sp = player.release.spread;
+    const w = (k: 'speedMph' | 'revRpm' | 'axisTiltDeg' | 'axisRotationDeg') => (sp ? SPREAD_CAP * sp[k] : 0);
     return {
-      speed: [g.speedRange[0], g.speedRange[1] + 2.5 * top] as [number, number],
-      revs: [Math.round(g.revRate * (1 + 0.25 * bottom)) * 0.7, Math.round(g.revRate * (1 + 0.25 * top))] as [number, number],
+      speed: [g.speedRange[0] - w('speedMph'), g.speedRange[1] + 2.5 * top + w('speedMph')] as [number, number],
+      revs: [
+        Math.max(0, Math.round(g.revRate * (1 + 0.25 * bottom)) - w('revRpm')) * 0.7,
+        Math.round(g.revRate * (1 + 0.25 * top)) + w('revRpm'),
+      ] as [number, number],
       axisTilt: g.axisTilt,
       axisRotation: g.axisRotationDeg,
+      tiltTolerance: w('axisTiltDeg'),
+      rotationTolerance: w('axisRotationDeg'),
       launchError,
     };
   }

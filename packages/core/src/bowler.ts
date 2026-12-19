@@ -92,15 +92,34 @@ export type Hand = 'right' | 'left';
  * and axis rotation. These belong to the bowler, not to a shot: to hook more
  * or less you change balls (cover, surface, layout) or your line.
  */
-export interface Release {
+export interface ReleaseNumbers {
   speedMph: number;
   revRpm: number;
   axisTiltDeg: number;
   axisRotationDeg: number;
 }
 
+export interface Release extends ReleaseNumbers {
+  /**
+   * How much each number varies from shot to shot (one standard deviation),
+   * e.g. from a few sensor shots. Without it every throw is the same.
+   */
+  spread?: ReleaseNumbers | null;
+}
+
+/** The most spread a release may have (one standard deviation). */
+export const SPREAD_LIMITS: Record<keyof ReleaseNumbers, number> = {
+  speedMph: 3,
+  revRpm: 100,
+  axisTiltDeg: 10,
+  axisRotationDeg: 30,
+};
+
+/** A shot varies by at most this many standard deviations (so the server can check it). */
+export const SPREAD_CAP = 3;
+
 /** What a human release can be (wider than anyone's). */
-export const RELEASE_LIMITS: Record<keyof Release, [number, number]> = {
+export const RELEASE_LIMITS: Record<keyof ReleaseNumbers, [number, number]> = {
   speedMph: [8, 25],
   revRpm: [50, 700],
   axisTiltDeg: [0, 45],
@@ -132,9 +151,58 @@ export function physicalGame(setup: { styleId: string; release?: Release | null 
 
 /** A release's problems, or null if it's within human limits. */
 export function invalidRelease(r: Release): string | null {
-  for (const [k, [lo, hi]] of Object.entries(RELEASE_LIMITS) as [keyof Release, [number, number]][]) {
+  for (const [k, [lo, hi]] of Object.entries(RELEASE_LIMITS) as [keyof ReleaseNumbers, [number, number]][]) {
     const v = r[k];
     if (!Number.isFinite(v) || v < lo || v > hi) return `${k} must be between ${lo} and ${hi}`;
   }
+  if (r.spread) {
+    for (const [k, hi] of Object.entries(SPREAD_LIMITS) as [keyof ReleaseNumbers, number][]) {
+      const v = r.spread[k];
+      if (!Number.isFinite(v) || v < 0 || v > hi) return `spread of ${k} must be between 0 and ${hi}`;
+    }
+  }
   return null;
+}
+
+/**
+ * A release from several measured shots: their average, and how much they
+ * vary (sample standard deviation; needs at least two shots).
+ */
+export function releaseFromShots(shots: ReleaseNumbers[]): Release {
+  if (!shots.length) throw new Error('No shots');
+  const keys: (keyof ReleaseNumbers)[] = ['speedMph', 'revRpm', 'axisTiltDeg', 'axisRotationDeg'];
+  const mean = (k: keyof ReleaseNumbers) => shots.reduce((s, x) => s + x[k], 0) / shots.length;
+  const sd = (k: keyof ReleaseNumbers) => {
+    if (shots.length < 2) return 0;
+    const m = mean(k);
+    return Math.sqrt(shots.reduce((s, x) => s + (x[k] - m) * (x[k] - m), 0) / (shots.length - 1));
+  };
+  const round = (v: number, d: number) => Number(v.toFixed(d));
+  const decimals: Record<keyof ReleaseNumbers, number> = { speedMph: 2, revRpm: 0, axisTiltDeg: 0, axisRotationDeg: 0 };
+  const out = Object.fromEntries(keys.map((k) => [k, round(mean(k), decimals[k])])) as unknown as ReleaseNumbers;
+  const spread = Object.fromEntries(
+    keys.map((k) => [k, Math.min(SPREAD_LIMITS[k], round(sd(k), decimals[k] + 1))]),
+  ) as unknown as ReleaseNumbers;
+  return shots.length >= 2 ? { ...out, spread } : out;
+}
+
+/**
+ * One throw's variation from a release with a spread: each number moves by a
+ * normally distributed amount, capped at SPREAD_CAP standard deviations.
+ * `rand` returns uniform numbers in [0, 1).
+ */
+export function releaseVariation(spread: ReleaseNumbers, rand: () => number): ReleaseNumbers {
+  const normal = () => {
+    // Box-Muller.
+    const u = Math.max(rand(), 1e-12);
+    const v = rand();
+    const z = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+    return Math.max(-SPREAD_CAP, Math.min(SPREAD_CAP, z));
+  };
+  return {
+    speedMph: normal() * spread.speedMph,
+    revRpm: normal() * spread.revRpm,
+    axisTiltDeg: normal() * spread.axisTiltDeg,
+    axisRotationDeg: normal() * spread.axisRotationDeg,
+  };
 }

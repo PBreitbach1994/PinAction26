@@ -180,3 +180,40 @@ test('every bowling center can be chosen and bowled in', async ({ page }) => {
   await expect(page.getByLabel('Bowling center')).toHaveValue('neon-nights');
   expect(errors).toEqual([]);
 });
+
+test('your consistency from several shots: each throw varies, and the server accepts them', async ({ page }) => {
+  test.slow();
+  const throws: { speedMph: number; revRpm: number; axisTiltDeg: number; axisRotationDeg: number }[] = [];
+  const replies: { verified: boolean; corrected: boolean }[] = [];
+  page.on('request', (r) => {
+    if (/\/rolls$/.test(r.url()) && r.method() === 'POST') throws.push(r.postDataJSON().throw);
+  });
+  page.on('response', async (r) => {
+    if (/\/rolls$/.test(r.url()) && r.request().method() === 'POST') replies.push(await r.json());
+  });
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
+  await page.getByLabel('Use my own numbers').check();
+  await page.getByRole('button', { name: /Work them out from several shots/ }).click();
+  const shots = [
+    [17.2, 405, 18, 60],
+    [16.9, 419, 17, 38],
+    [17.0, 410, 18, 50],
+  ];
+  const names = ['release speed', 'rev rate', 'axis tilt', 'axis rotation'];
+  await page.getByRole('button', { name: '+ Another shot' }).click();
+  for (const [i, shot] of shots.entries())
+    for (const [k, v] of shot.entries()) await page.getByLabel(`Shot ${i + 1} ${names[k]}`).fill(String(v));
+  await expect(page.locator('.shots-entry')).toContainText('From 3 shots: 17.03 mph, 411 rpm');
+  await page.getByRole('button', { name: 'Use these numbers' }).click();
+  await expect(page.getByLabel("I'm not the same every shot")).toBeChecked();
+  await page.getByRole('button', { name: 'Start game' }).click();
+  for (let ball = 1; ball <= 2; ball++) {
+    await bowl(page);
+    await expect.poll(() => replies.length, { timeout: SLOW ? 150_000 : 45_000 }).toBe(ball);
+  }
+  for (const r of replies) expect(r).toMatchObject({ verified: true, corrected: false });
+  // Two throws with the same aim aren't identical.
+  expect(throws[0].axisRotationDeg).not.toBe(throws[1].axisRotationDeg);
+  expect(errors).toEqual([]);
+});

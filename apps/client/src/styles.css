@@ -1457,3 +1457,25 @@ button.danger {
 .honor.series-800 .honor-score {
   color: var(--gold);
 }
+
+.shots-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.shots-table th {
+  font-weight: 600;
+  color: var(--muted);
+  text-align: left;
+  padding: 0.2rem;
+}
+.shots-table td {
+  padding: 0.15rem;
+}
+.shots-table input {
+  width: 100%;
+  min-width: 0;
+}
+.release-grid.spread label {
+  font-size: 0.85rem;
+}
