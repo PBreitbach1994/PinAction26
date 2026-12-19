@@ -164,6 +164,24 @@ export async function honorsAndStats(db: Db, userId: string) {
       games250: reports.filter((x) => x.report.score >= 250).length,
       longestStreak: Math.max(0, ...reports.map((x) => x.report.longestStreak)),
       sevenTen: { left: sum((r) => r.sevenTen.left), made: sum((r) => r.sevenTen.made) },
+      toughestSpares: toughest(reports.map((x) => x.report)),
     },
   };
+}
+
+/** The leaves missed most (at least twice), with how often they were made. */
+function toughest(reports: GameReport[]) {
+  const all = new Map<string, { left: number; made: number }>();
+  for (const r of reports)
+    for (const [leave, v] of Object.entries(r.leaves)) {
+      const a = all.get(leave) ?? { left: 0, made: 0 };
+      a.left += v.left;
+      a.made += v.made;
+      all.set(leave, a);
+    }
+  return [...all.entries()]
+    .map(([leave, v]) => ({ leave, left: v.left, made: v.made, missed: v.left - v.made }))
+    .filter((x) => x.missed >= 2)
+    .sort((a, b) => b.missed - a.missed || a.made / a.left - b.made / b.left)
+    .slice(0, 5);
 }

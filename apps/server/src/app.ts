@@ -10,7 +10,19 @@ import { honorsAndStats } from './honors';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
 import type { Pool } from './db';
-import { abandonGame, addRoll, createGame, getGame, HttpError, listGames, updateUser, upsertUser, userStats, type User } from './repo';
+import {
+  abandonGame,
+  addRoll,
+  createGame,
+  getGame,
+  getReplay,
+  HttpError,
+  listGames,
+  updateUser,
+  upsertUser,
+  userStats,
+  type User,
+} from './repo';
 import { accessFor, addMembers, listMembers, removeMember, setAdmin, type AccessPolicy } from './members';
 import * as career from './career';
 import * as challenges from './challenges';
@@ -188,6 +200,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get('/api/games', async (req) => {
     const user = await requireUser(req);
     return { games: await listGames(opts.pool, user.id, listGamesSchema.parse(req.query)) };
+  });
+
+  app.get('/api/games/:id/replay', async (req) => {
+    await requireUser(req);
+    const { id } = gameIdSchema.parse(req.params);
+    return { replay: await getReplay(opts.pool, id) };
   });
 
   app.get('/api/games/:id', async (req) => {

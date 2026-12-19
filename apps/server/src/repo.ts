@@ -416,3 +416,40 @@ export async function userStats(db: Db, userId: string) {
     recent,
   };
 }
+
+/**
+ * Everything needed to watch a game again: its players, lane and every ball
+ * with the throw that made it. The simulation is deterministic, so the
+ * viewer's device re-rolls each ball from its throw. Any signed-in player
+ * may watch any game (replays are for sharing).
+ */
+export async function getReplay(db: Db, gameId: string) {
+  const { rows } = await db.query<GameRow>(
+    `select id, owner_id, pattern_id, lane, pair, career_entry_id, status, created_at, completed_at from games where id = $1`,
+    [gameId],
+  );
+  const game = rows[0];
+  if (!game) throw new HttpError(404, 'Game not found');
+  const players = (
+    await db.query<PlayerRow>(
+      `select slot, user_id, name, style_id, hand, ball_id, bumpers, release, score from game_players where game_id = $1 order by slot`,
+      [gameId],
+    )
+  ).rows;
+  const balls = (
+    await db.query<{ seq: number; slot: number; record: ShotRecord; throw: unknown; analysis: unknown }>(
+      `select seq, slot, record, throw, analysis from rolls where game_id = $1 order by seq`,
+      [gameId],
+    )
+  ).rows;
+  return {
+    id: game.id,
+    patternId: game.pattern_id,
+    lane: game.lane,
+    pair: game.pair,
+    status: game.status,
+    createdAt: game.created_at.toISOString(),
+    players: players.map((p) => ({ ...toSetup(p), slot: p.slot, score: p.score })),
+    balls: balls.map((b) => ({ seq: b.seq, seat: b.slot, record: b.record, throw: b.throw, analysis: b.analysis })),
+  };
+}

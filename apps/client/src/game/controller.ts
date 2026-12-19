@@ -12,6 +12,8 @@ import {
   powerToSpeed,
   releaseQuality,
   releaseVariation,
+  getBall,
+  sparePlan,
   SIM_DT,
   TimingMeter,
   type Aim,
@@ -30,7 +32,7 @@ import { Coach, coachRequest, type CoachReply } from './coach';
 import { newLocalId, saveLocalGame, type LocalGame } from '../net/localGame';
 import { corrections, queue, saving } from '../net/account';
 import { api } from '../net/api';
-import type { GameDetail } from '../net/api';
+import type { GameDetail, Replay } from '../net/api';
 import {
   bagFor,
   bowlerFor,
@@ -177,6 +179,51 @@ export class GameController {
     this.remoteQueue = [];
     this.remoteShot = null;
     this.begin(new LiveSession(room, history, me));
+  }
+
+  /**
+   * Watches a saved game again, from ball `fromSeq`: the balls before it are
+   * applied at once, then each later ball is rolled from its throw (the
+   * simulation is deterministic, so it plays out exactly as it did), the
+   * same way live games show other bowlers' shots.
+   */
+  startReplay(r: Replay, fromSeq = 0) {
+    const shots: LiveShot[] = r.balls.map((b) => ({
+      seq: b.seq,
+      seat: b.seat,
+      throw: b.throw,
+      record: b.record,
+      analysis: (b.analysis as LiveShot['analysis']) ?? null,
+    }));
+    const room: LiveRoom = {
+      code: '',
+      status: 'playing',
+      patternId: r.patternId,
+      lane: r.lane,
+      pair: r.pair,
+      gameId: r.id,
+      seats: r.players.map((p) => ({
+        name: p.name,
+        styleId: p.styleId,
+        hand: p.hand,
+        ballId: p.ballId,
+        isYou: false,
+        connected: true,
+        isHost: false,
+      })),
+      current: null,
+      seq: 0,
+    };
+    const session = new LiveSession(room, shots.slice(0, fromSeq), { ...r.players[0], isMe: false });
+    session.replay = true;
+    this.remoteQueue = shots.slice(fromSeq);
+    this.remoteShot = null;
+    this.begin(session);
+  }
+
+  /** A replay with nothing left to play. */
+  get replayFinished(): boolean {
+    return this.session instanceof LiveSession && this.session.replay && !this.remoteShot && this.remoteQueue.length === 0;
   }
 
   /** A shot arrived from the server. Other bowlers' shots are replayed here. */
@@ -618,7 +665,20 @@ export class GameController {
     game.coach.value = null;
     this.coach ??= new Coach(this.R);
     const asked = s;
-    const req = coachRequest(0, s.oil, s.topography, s.surface, this.throwFor(0.7, null));
+    // A spare: the spare plan (key pin, cross-lane stance) and the spare ball, if in the bag.
+    const leave = s.pinsForNextBall();
+    const plan = leave.length < 10 ? sparePlan(leave, this.player.hand) : null;
+    let switched: string | null = null;
+    if (plan) {
+      const bag = bagFor(this.player);
+      const spare = bag.findIndex((b) => getBall(b.ballId).coverstock === 'plastic');
+      if (spare >= 0 && spare !== (this.bagIndex[s.currentIndex] ?? 0)) {
+        this.selectBall(spare);
+        switched = getBall(bag[spare].ballId).name;
+      }
+      this.adjustAim({ laydownBoard: plan.laydown });
+    }
+    const req = { ...coachRequest(0, s.oil, s.topography, s.surface, this.throwFor(0.7, null)), ...(plan ? { pocket: plan.board } : {}) };
     const run = (): Promise<CoachReply> => this.coach!.find(req).then((r) => (r.error === 'retry' ? this.coach!.find(req) : r));
     void run().then((reply) => {
       game.coaching.value = false;
@@ -629,11 +689,17 @@ export class GameController {
       if (!line) {
         game.coach.value = reply.error
           ? 'The coach could not read the lane just now. Try again.'
-          : `No pocket line from board ${a.laydownBoard} with this hook. Try moving your feet or changing the hook.`;
+          : plan
+            ? `${plan.advice} No line from board ${a.laydownBoard} with this ball: try a straighter (spare) ball.`
+            : `No pocket line from board ${a.laydownBoard} with this ball. Try moving your feet or another ball.`;
         return;
       }
       const t = Math.round(line.targetBoard * 2) / 2;
       this.adjustAim({ targetBoard: t });
+      if (plan) {
+        game.coach.value = `${plan.advice} Stand on board ${a.laydownBoard}, aim at board ${t}${switched ? `, with your ${switched}` : ''}.`;
+        return;
+      }
       game.coach.value = `Aim at board ${t} with about 70% power. Breakpoint near board ${line.analysis.breakpointBoard.toFixed(0)} at ${line.analysis.breakpointFt.toFixed(0)} ft, entering at ${line.analysis.entryAngleDeg.toFixed(1)}°.`;
     });
   }

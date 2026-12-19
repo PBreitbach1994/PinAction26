@@ -4,7 +4,7 @@ import { account } from '../net/account';
 import { api, type Honors, type Stats } from '../net/api';
 import { navigate } from './nav';
 
-export function Profile() {
+export function Profile({ onWatch }: { onWatch?: (gameId: string) => void } = {}) {
   const a = account.value;
   const [stats, setStats] = useState<Stats | null>(null);
   const [honors, setHonors] = useState<Honors | null>(null);
@@ -74,7 +74,24 @@ export function Profile() {
                 </>
               )}
             </div>
-            {honors && <HonorRoll honors={honors.honors} />}
+            {honors && honors.stats.toughestSpares.length > 0 && (
+              <>
+                <h3>Your toughest spares</h3>
+                <ul class="tough-spares">
+                  {honors.stats.toughestSpares.map((t) => (
+                    <li key={t.leave}>
+                      <b>{t.leave.includes('-') ? t.leave : `${t.leave} pin`}</b>
+                      <span class="muted small">
+                        {' '}
+                        made {t.made} of {t.left} ({Math.round((100 * t.made) / t.left)}%)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p class="muted small">In a game, press 🎯 Spare line at a leave for where to stand and aim.</p>
+              </>
+            )}
+            {honors && <HonorRoll honors={honors.honors} onWatch={onWatch} />}
             <h3>{stats.recent.length === 1 ? 'Last game' : `Last ${stats.recent.length} games`}</h3>
             <div class="recent-bars" aria-label="Recent scores">
               {[...stats.recent].reverse().map((g) => (
@@ -151,7 +168,7 @@ function Stat({ label, value }: { label: string; value: string | number | null }
 const pct = (v: number | null) => (v === null ? '—' : `${v}%`);
 
 /** Honor scores first, then milestones, newest first within each. */
-function HonorRoll({ honors }: { honors: Honors['honors'] }) {
+function HonorRoll({ honors, onWatch }: { honors: Honors['honors']; onWatch?: (gameId: string) => void }) {
   const of = (kind: 'honor' | 'milestone') => honors.filter((h) => HONORS[h.id].kind === kind);
   const list = (items: Honors['honors']) => (
     <ul class="honor-list">
@@ -163,6 +180,11 @@ function HonorRoll({ honors }: { honors: Honors['honors'] }) {
             <span class="muted small"> · {new Date(h.date).toLocaleDateString()}</span>
             <div class="muted small">{HONORS[h.id].description}</div>
           </span>
+          {onWatch && (
+            <button class="honor-watch" onClick={() => onWatch(h.gameIds[0])} aria-label={`Watch the ${HONORS[h.id].name}`}>
+              ▶
+            </button>
+          )}
         </li>
       ))}
     </ul>

@@ -7,7 +7,7 @@ import { Scoreboard } from './Scoreboard';
 
 const STATUS: Record<GameSummary['status'], string> = { in_progress: 'In progress', complete: 'Finished', abandoned: 'Abandoned' };
 
-export function History({ onContinue }: { onContinue: (g: GameDetail) => void }) {
+export function History({ onContinue, onWatch }: { onContinue: (g: GameDetail) => void; onWatch: (gameId: string) => void }) {
   const [games, setGames] = useState<GameSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<{ detail: GameDetail; match: Match } | null>(null);
@@ -41,6 +41,14 @@ export function History({ onContinue }: { onContinue: (g: GameDetail) => void })
           <Scoreboard match={open.match} />
           <div class="setup-actions">
             <button onClick={() => setOpen(null)}>Close</button>
+            {open.detail.rolls.length > 0 && (
+              <>
+                <button class="primary" onClick={() => onWatch(open.detail.id)}>
+                  ▶ Watch replay
+                </button>
+                <ShareReplay gameId={open.detail.id} />
+              </>
+            )}
             {open.detail.status === 'in_progress' && !playingHere && (
               <button class="primary" onClick={() => onContinue(open.detail)}>
                 Continue this game
@@ -70,5 +78,25 @@ export function History({ onContinue }: { onContinue: (g: GameDetail) => void })
         Back
       </button>
     </div>
+  );
+}
+
+/** Copies a link that opens this game's replay (for anyone on the player list). */
+export function ShareReplay({ gameId }: { gameId: string }) {
+  const [copied, setCopied] = useState(false);
+  const link = `${location.origin}${location.pathname}#replay=${gameId}`;
+  return (
+    <button
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(link);
+          setCopied(true);
+        } catch {
+          window.prompt('Copy this link:', link);
+        }
+      }}
+    >
+      {copied ? 'Link copied' : 'Copy replay link'}
+    </button>
   );
 }

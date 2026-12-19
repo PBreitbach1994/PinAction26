@@ -253,6 +253,9 @@ export class LiveSession implements BowlSession {
   /** Shots applied so far (the next shot's seq). */
   seq = 0;
 
+  /** Watching a saved game again (nobody bowls). */
+  replay = false;
+
   constructor(room: LiveRoom, history: LiveShot[], me: ClientPlayer) {
     this.mySeat = room.seats.findIndex((s) => s.isYou);
     this.players = room.seats.map((s, i) =>

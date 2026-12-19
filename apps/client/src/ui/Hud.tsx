@@ -1,4 +1,5 @@
 import { game, type GameController } from '../game/controller';
+import { LiveSession } from '../game/session';
 import { settings, updateSettings } from '../settings';
 import { AimPanel } from './AimPanel';
 import { SaveChip } from './AccountBar';
@@ -28,6 +29,7 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
   const session = ctl.session;
   if (!session) return null;
   const match = ctl.match;
+  const replay = session instanceof LiveSession && session.replay;
   const phase = game.phase.value;
   const s = settings.value;
   return (
@@ -74,7 +76,13 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
             </button>
           )}
           <div class="prompt">
-            {phase === 'waiting' ? `Waiting for ${session.players[session.currentIndex]?.name ?? 'the next bowler'}…` : PROMPTS[phase]}
+            {replay
+              ? phase === 'waiting' && ctl.replayFinished
+                ? 'End of the replay (the game was still in progress).'
+                : 'Replay: press to fast-forward'
+              : phase === 'waiting'
+                ? `Waiting for ${session.players[session.currentIndex]?.name ?? 'the next bowler'}…`
+                : PROMPTS[phase]}
           </div>
         </div>
       )}

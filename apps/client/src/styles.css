@@ -1533,3 +1533,10 @@ canvas.oil-map {
   border-radius: 4px;
   image-rendering: pixelated;
 }
+
+.honor .honor-watch {
+  justify-self: end;
+}
+.honor {
+  grid-template-columns: 4rem 1fr auto;
+}

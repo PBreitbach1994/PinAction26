@@ -22,6 +22,8 @@ export interface GameReport {
   sevenTen: { left: number; made: number };
   bigFour: { left: number; made: number };
   openFrames: number;
+  /** Every spare leave faced, by its pins ("3-6-10"): times left and made. */
+  leaves: Record<string, { left: number; made: number }>;
   /** No open frames: every frame a strike or a spare. */
   clean: boolean;
 }
@@ -43,6 +45,7 @@ export function gameReport(game: PlayerGame): GameReport {
     sevenTen: { left: 0, made: 0 },
     bigFour: { left: 0, made: 0 },
     openFrames: 0,
+    leaves: {},
     clean: false,
   };
   let streak = 0;
@@ -81,6 +84,10 @@ export function gameReport(game: PlayerGame): GameReport {
         r.splitChances++;
         if (made) r.splitsMade++;
       }
+      const key = [...l.standing].sort((a, b) => a - b).join('-');
+      const tally = (r.leaves[key] ??= { left: 0, made: 0 });
+      tally.left++;
+      if (made) tally.made++;
       if (same(l.standing, [7, 10])) {
         r.sevenTen.left++;
         if (made) r.sevenTen.made++;

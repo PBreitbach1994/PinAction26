@@ -125,3 +125,35 @@ test('honor scores: a 300 shows on My stats with the deeper numbers', async ({ p
   await expect(page.locator('.stat', { hasText: 'Most strikes in a row' })).toContainText('12');
   await expect(page.locator('.stat', { hasText: 'Clean games' })).toContainText('1');
 });
+
+test('replays: watch a game again from History, and by a shared link', async ({ page, browser }) => {
+  test.slow();
+  const user = `replay-${Math.random().toString(36).slice(2, 8)}@test.local`;
+  await openGame(page, { user });
+  await startGame(page);
+  await bowl(page);
+  await bowl(page);
+  await expect(page.locator('.save-chip')).toHaveText('Saved', { timeout: SLOW ? 150_000 : 45_000 });
+  await page.getByTitle('Quit to menu').click();
+  await page.getByRole('button', { name: 'History' }).click();
+  await page.locator('.game-item').first().click();
+  await page.getByRole('button', { name: /Watch replay/ }).click();
+  // The two balls roll again, then the replay ends (the game is still in progress).
+  await expect(page.locator('.prompt')).toContainText('End of the replay', { timeout: SLOW ? 200_000 : 60_000 });
+  const firstFrame = page.locator('.score-row').first().locator('.frame').first().locator('.ball');
+  expect(((await firstFrame.nth(0).textContent()) ?? '') + ((await firstFrame.nth(1).textContent()) ?? '')).toMatch(/^(X|-|[1-9])/);
+
+  // Someone else opens the link.
+  await page.getByTitle('Quit to menu').click();
+  await page.getByRole('button', { name: 'History' }).click();
+  await page.locator('.game-item').first().click();
+  const id = await page.evaluate(async () => {
+    const r = await fetch('/api/games?limit=1');
+    return (await r.json()).games[0].id as string;
+  });
+  const ctx = await browser.newContext();
+  const friend = await ctx.newPage();
+  await openGame(friend, { user: `friend-${Math.random().toString(36).slice(2, 8)}@test.local` });
+  await friend.goto(`/#replay=${id}`);
+  await expect(friend.locator('.prompt')).toContainText(/Replay|End of the replay/, { timeout: SLOW ? 120_000 : 40_000 });
+});

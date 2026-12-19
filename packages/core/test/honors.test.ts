@@ -56,6 +56,9 @@ describe('honor scores', () => {
     expect(r.openFrames).toBe(9);
     expect(r.clean).toBe(false);
     expect(gameHonors(r)).toEqual(['seven-ten']);
+    expect(r.leaves['7-10']).toEqual({ left: 1, made: 1 });
+    expect(r.leaves['4-6-7-10']).toEqual({ left: 1, made: 0 });
+    expect(r.leaves['10']).toEqual({ left: 1, made: 0 });
   });
 
   it('10th frame: strike then spare is a clean frame; a three-game set of 800 or 700', () => {

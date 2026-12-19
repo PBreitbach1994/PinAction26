@@ -241,3 +241,21 @@ test('a lane pair: alternate lanes each frame, each ball checked on its lane; th
   await expect(page.locator('canvas.oil-map')).toHaveCount(2);
   expect(errors).toEqual([]);
 });
+
+test('the spare coach: at a leave it gives the key pin, stance and target', async ({ page }) => {
+  test.slow();
+  const errors = await openGame(page);
+  await startGame(page);
+  // Bowl until there's a leave (a ball that isn't a strike).
+  for (let i = 0; i < 6; i++) {
+    await bowl(page);
+    await expect(page.locator('button.bowl')).toHaveText('Bowl', { timeout: SLOW ? 150_000 : 45_000 });
+    if ((await page.getByRole('button', { name: /Spare line/ }).count()) > 0) break;
+  }
+  const spare = page.getByRole('button', { name: /Spare line/ });
+  test.skip((await spare.count()) === 0, 'six strikes in a row: no leave to coach');
+  await spare.click();
+  await expect(page.locator('.coach-tip')).toContainText(/(Single pin|Hit the \d+ pin|Split)/, { timeout: SLOW ? 120_000 : 30_000 });
+  await expect(page.locator('.coach-tip')).toContainText(/Stand on board \d+, aim at board/);
+  expect(errors).toEqual([]);
+});

@@ -278,3 +278,22 @@ describe('lane pairs', () => {
     expect(differs).toBe(true);
   });
 });
+
+describe('replays', () => {
+  it('any signed-in player can fetch a game with every ball and its throw', async () => {
+    const id = await newGame(7);
+    const real = await truth(7, [], THROW);
+    await api('POST', `/api/games/${id}/rolls`, { seq: 0, record: real, throw: THROW });
+    const other = await app.inject({
+      method: 'GET',
+      url: `/api/games/${id}/replay`,
+      headers: { 'x-test-user': 'someone-else@example.com' },
+    });
+    expect(other.statusCode).toBe(200);
+    const r = other.json().replay;
+    expect(r).toMatchObject({ lane: 7, pair: false, patternId: 'house-40' });
+    expect(r.balls).toEqual([{ seq: 0, seat: 0, record: real, throw: THROW, analysis: null }]);
+    expect(r.players[0]).toMatchObject({ name: 'Me', styleId: 'tweener' });
+    expect((await app.inject({ method: 'GET', url: `/api/games/${id}/replay` })).statusCode).toBe(401);
+  });
+});

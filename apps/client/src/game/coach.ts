@@ -25,6 +25,8 @@ export interface CoachRequest {
   topography: LaneTopography;
   surface: LaneSurface;
   throw: ThrowParams;
+  /** Board at the pins to aim for (default: the strike pocket; a spare: the key pin). */
+  pocket?: number;
 }
 export interface CoachReply {
   id: number;
@@ -46,7 +48,7 @@ export function solve(R: Rapier, req: CoachRequest): CoachReply {
   try {
     probe.setTopography(req.topography);
     probe.setLaneSurface(req.surface);
-    const line = findPocketLine(probe, req.throw);
+    const line = findPocketLine(probe, req.throw, req.pocket);
     return {
       id: req.id,
       line: line && {

@@ -22,7 +22,7 @@ export function AimPanel({ ctl }: { ctl: GameController }) {
           {session.laneNumber ? <span class="muted lane-now"> · Lane {session.laneNumber}</span> : null}
         </span>
         <button class="coach" disabled={disabled || game.coaching.value} onClick={() => ctl.suggestLine()} title="Find my line (C)">
-          {game.coaching.value ? 'Reading…' : '🎯 Find my line'}
+          {game.coaching.value ? 'Reading…' : session.pinsForNextBall().length < 10 ? '🎯 Spare line' : '🎯 Find my line'}
         </button>
       </div>
       <div class="aim-grid">

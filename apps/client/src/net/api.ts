@@ -150,7 +150,21 @@ export interface Honors {
     games250: number;
     longestStreak: number;
     sevenTen: { left: number; made: number };
+    /** The leaves missed most (at least twice). */
+    toughestSpares: { leave: string; left: number; made: number; missed: number }[];
   };
+}
+
+/** A game to watch again: every ball with the throw that made it (see GET /api/games/:id/replay). */
+export interface Replay {
+  id: string;
+  patternId: string;
+  lane: number;
+  pair: boolean;
+  status: GameStatus;
+  createdAt: string;
+  players: (PlayerSetup & { slot: number; score: number | null })[];
+  balls: { seq: number; seat: number; record: ShotRecord; throw: ThrowParams | null; analysis: Record<string, unknown> | null }[];
 }
 
 /** Thin, typed wrapper around the server's /api. */
@@ -276,6 +290,7 @@ export const api = {
   game: (id: string) => request<{ game: GameDetail }>('GET', `/api/games/${id}`).then((r) => r.game),
   createGame: (body: NewGame) => request<{ id: string }>('POST', '/api/games', body).then((r) => r.id),
   /** The reply's `record` is the ball as saved: the server's own replay of the throw. */
+  replay: (id: string) => request<{ replay: Replay }>('GET', `/api/games/${id}/replay`).then((r) => r.replay),
   addRoll: (id: string, body: RollBody) =>
     request<{ duplicate: boolean; complete: boolean; verified: boolean; corrected: boolean; record: ShotRecord }>(
       'POST',

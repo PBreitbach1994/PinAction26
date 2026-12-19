@@ -1,7 +1,8 @@
+import { useEffect } from 'preact/hooks';
 import { centerForEvent, getEvent, type ChallengeDef } from '@pinaction/core';
 import { GameController } from '../game/controller';
-import { signedInUser } from '../net/account';
-import { api, type Career as CareerData, type Duel, type GameDetail } from '../net/api';
+import { account, signedInUser } from '../net/account';
+import { api, type Career as CareerData, type Duel, type GameDetail, type Replay } from '../net/api';
 import { BallWall } from './BallWall';
 import { Career } from './Career';
 import { Challenges } from './Challenges';
@@ -16,7 +17,7 @@ import { Profile } from './Profile';
 import { Help } from './Help';
 import { Hud } from './Hud';
 import { Menu } from './Menu';
-import { navigate, screen } from './nav';
+import { navigate, screen, type Screen as NavScreen } from './nav';
 import { SettingsScreen } from './SettingsScreen';
 import { pairOf, Setup } from './Setup';
 
@@ -137,6 +138,29 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
     again.label = career ? 'Back to career' : 'New game';
     navigate('game');
   };
+  /** Watches a saved game again (from History, an honor, or a shared #replay= link). */
+  const watchReplay = async (gameId: string, back: NavScreen = screen.value === 'game' ? 'menu' : screen.value) => {
+    let r: Replay;
+    try {
+      r = await api.replay(gameId);
+    } catch (e) {
+      window.alert((e as Error).message);
+      return;
+    }
+    ctl.setCenter(settings.value.centerId);
+    ctl.startReplay(r);
+    again.run = () => navigate(back);
+    again.label = 'Back';
+    navigate('game');
+  };
+  // A shared replay link: #replay=<game id>, once signed in.
+  useEffect(() => {
+    const m = /^#replay=([0-9a-f-]{36})$/.exec(location.hash);
+    if (!m || account.value.status !== 'signed-in') return;
+    history.replaceState(null, '', location.pathname);
+    void watchReplay(m[1], 'menu');
+  }, [account.value.status]);
+
   const continueFromServer = (g: GameDetail) => {
     ctl.resumeFromServer(g);
     navigate('game');
@@ -148,9 +172,9 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
       {s === 'setup' && <Setup onStart={start} />}
       {s === 'settings' && <SettingsScreen />}
       {s === 'help' && <Help />}
-      {s === 'profile' && <Profile />}
+      {s === 'profile' && <Profile onWatch={(id) => void watchReplay(id)} />}
       {s === 'admin' && <Admin />}
-      {s === 'history' && <History onContinue={continueFromServer} />}
+      {s === 'history' && <History onContinue={continueFromServer} onWatch={(id) => void watchReplay(id)} />}
       {s === 'balls' && (
         <BallWall
           onClose={() => navigate('menu')}
