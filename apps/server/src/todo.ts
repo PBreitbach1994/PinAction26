@@ -26,7 +26,7 @@ export async function onlineTodo(db: Db, me: string) {
   const tournaments = (
     await db.query<{ n: number }>(
       `select count(*)::int as n from tournament_matches m
-        where (m.player1 = $1 or m.player2 = $1) and m.player1 is not null and m.player2 is not null and m.winner is null
+        where (m.player1 = $1 or m.player2 = $1) and m.player1 is not null and (m.player2 is not null or m.round = 0) and m.winner is null
           and not exists (select 1 from games g where g.tournament_match_id = m.id and g.owner_id = $1 and g.status = 'complete')`,
       [me],
     )

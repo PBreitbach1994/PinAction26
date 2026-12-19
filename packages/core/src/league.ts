@@ -145,3 +145,26 @@ export function matchWinner(a: { score: number; seed: number }, b: { score: numb
   if (a.score !== b.score) return a.score > b.score ? 'a' : 'b';
   return a.seed < b.seed ? 'a' : 'b';
 }
+
+/** How many bowlers make a stepladder final. */
+export const STEPLADDER_SIZE = 5;
+
+/**
+ * A stepladder final (as on TV): the qualifiers, best first, are cut to the
+ * top five; the lowest two bowl first, the winner meets the next seed up,
+ * and so on, until the title match against the top seed. Returns one match
+ * per round: round 1 has both bowlers, later rounds only the waiting seed
+ * (`player2`); `player1` is the winner of the round before.
+ */
+export function stepladder<T>(qualifiers: T[]): { round: number; player1: T | null; player2: T }[] {
+  const k = Math.min(STEPLADDER_SIZE, qualifiers.length);
+  if (k < 2) return [];
+  const seed = (s: number) => qualifiers[s - 1];
+  const rounds: { round: number; player1: T | null; player2: T }[] = [{ round: 1, player1: seed(k), player2: seed(k - 1) }];
+  for (let r = 2; r <= k - 1; r++) rounds.push({ round: r, player1: null, player2: seed(k - r) });
+  return rounds;
+}
+
+export function stepladderRoundName(round: number, rounds: number): string {
+  return round === rounds ? 'Title match' : `Match ${round}`;
+}

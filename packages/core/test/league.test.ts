@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   average,
+  stepladder,
+  stepladderRoundName,
   bracketOrder,
   bracketSize,
   firstRound,
@@ -99,5 +101,26 @@ describe('brackets', () => {
   it('the higher score wins; a tie goes to the higher seed', () => {
     expect(matchWinner({ score: 200, seed: 4 }, { score: 190, seed: 1 })).toBe('a');
     expect(matchWinner({ score: 200, seed: 4 }, { score: 200, seed: 1 })).toBe('b');
+  });
+});
+
+describe('stepladder finals', () => {
+  it('five qualifiers: 5 v 4, then the winner meets 3, 2 and finally 1', () => {
+    const ladder = stepladder(['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+    expect(ladder).toEqual([
+      { round: 1, player1: 'E', player2: 'D' },
+      { round: 2, player1: null, player2: 'C' },
+      { round: 3, player1: null, player2: 'B' },
+      { round: 4, player1: null, player2: 'A' },
+    ]);
+    expect(ladder.map((m) => stepladderRoundName(m.round, ladder.length))).toEqual(['Match 1', 'Match 2', 'Match 3', 'Title match']);
+  });
+  it('fewer qualifiers make a shorter ladder; one is no ladder', () => {
+    expect(stepladder(['A', 'B', 'C'])).toEqual([
+      { round: 1, player1: 'C', player2: 'B' },
+      { round: 2, player1: null, player2: 'A' },
+    ]);
+    expect(stepladder(['A', 'B'])).toEqual([{ round: 1, player1: 'B', player2: 'A' }]);
+    expect(stepladder(['A'])).toEqual([]);
   });
 });

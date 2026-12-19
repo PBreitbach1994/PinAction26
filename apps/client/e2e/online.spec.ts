@@ -204,3 +204,48 @@ test('online games use your career arsenal (spare ball included), or your Play b
   await page.locator('.ball-picker button', { hasText: 'House Ball' }).click();
   await expect(page.locator('.release')).toContainText('House Ball');
 });
+
+test('a stepladder tournament: qualifying table, then the final', async ({ page, browser }) => {
+  test.slow(); // two browsers
+  await openGame(page);
+  await page.getByRole('button', { name: /Online/ }).click();
+  await page.getByRole('tab', { name: 'Tournaments' }).click();
+  const name = `E2E Ladder ${Math.random().toString(36).slice(2, 6)}`;
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByLabel('Tournament format').selectOption('stepladder');
+  await page.getByRole('button', { name: 'Create tournament' }).click();
+  await expect(page.locator('.tournament-view')).toContainText('stepladder');
+
+  const rival = await bowler(browser, 'rival');
+  await rival.getByRole('button', { name: /Online/ }).click();
+  await rival.getByRole('tab', { name: 'Tournaments' }).click();
+  await rival.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Sign up' }).click();
+  await page.getByRole('button', { name: 'All tournaments' }).click();
+  await page.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('button', { name: 'Start the tournament' }).click();
+  await expect(page.locator('.qualifying tbody tr')).toHaveCount(2);
+  await expect(page.locator('.qualifying')).toContainText('to bowl');
+  await expect(page.getByRole('button', { name: 'Bowl your qualifying game' })).toBeVisible();
+
+  // The rival bowls a qualifying game (saved through the API, to keep the test quick).
+  const tid = (await (await rival.request.get('/api/tournaments')).json()).tournaments.find((t: { name: string }) => t.name === name).id;
+  const q = (await (await rival.request.get(`/api/tournaments/${tid}`)).json()).tournament.myQualifier;
+  const g = (
+    await (
+      await rival.request.post(`/api/tournaments/${tid}/matches/${q.matchId}/game`, {
+        data: { styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark' },
+      })
+    ).json()
+  ).id;
+  const strike = { standing: [], placements: [], gutter: false, track: [] };
+  for (let seq = 0; seq < 12; seq++) await rival.request.post(`/api/games/${g}/rolls`, { data: { seq, record: strike } });
+
+  // The organiser closes qualifying: one qualifier, so they're the champion.
+  page.once('dialog', (d) => void d.accept());
+  await page.getByRole('button', { name: 'All tournaments' }).click();
+  await page.locator('.challenge-card', { hasText: name }).getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('.qualifying tbody tr').first()).toContainText('300');
+  await page.getByRole('button', { name: 'Close qualifying now' }).click();
+  await expect(page.locator('.champion')).toBeVisible();
+  await expect(page.locator('.qualifying')).toContainText('did not bowl');
+});

@@ -1,10 +1,17 @@
 import type { Release } from '@pinaction/core';
-import { firstRound, getOilPattern, handicap, matchWinner, roundCount, roundName } from '@pinaction/core';
+import { firstRound, getOilPattern, handicap, matchWinner, roundCount, roundName, stepladder, stepladderRoundName } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
 
 /**
- * Single-elimination tournaments. Entrants register; the creator starts it,
+ * Tournaments come in two formats.
+ *
+ * Stepladder: everyone bowls one qualifying game (round 0); when all are in
+ * (or the organiser closes qualifying) the top five by score bowl a
+ * stepladder final: 5th v 4th, the winner v 3rd, then 2nd, then the title
+ * match against the top qualifier.
+ *
+ * Bracket: single-elimination. Entrants register; the creator starts it,
  * which seeds everyone by average (best first) and builds the bracket, with
  * byes for the top seeds. Each match is head-to-head, bowled in your own
  * time; when both games are done the winner moves on. With handicap on, each
@@ -14,11 +21,15 @@ import { HttpError } from './errors';
 const HANDICAP_BASE = 220;
 const HANDICAP_PCT = 90;
 
-export async function createTournament(db: Db, me: string, input: { name: string; patternId: string; handicap: boolean }) {
+export async function createTournament(
+  db: Db,
+  me: string,
+  input: { name: string; patternId: string; handicap: boolean; format?: 'bracket' | 'stepladder' },
+) {
   if (getOilPattern(input.patternId).id !== input.patternId) throw new HttpError(400, 'Unknown pattern');
   const { rows } = await db.query<{ id: string }>(
-    `insert into tournaments (name, created_by, pattern_id, handicap) values ($1, $2, $3, $4) returning id`,
-    [input.name, me, input.patternId, input.handicap],
+    `insert into tournaments (name, created_by, pattern_id, handicap, format) values ($1, $2, $3, $4, $5) returning id`,
+    [input.name, me, input.patternId, input.handicap, input.format ?? 'bracket'],
   );
   await db.query(`insert into tournament_entrants (tournament_id, user_id) values ($1, $2)`, [rows[0].id, me]);
   return rows[0].id;
@@ -30,12 +41,13 @@ export async function listTournaments(db: Db, me: string) {
     name: string;
     pattern_id: string;
     handicap: boolean;
+    format: string;
     status: string;
     entrants: number;
     joined: boolean;
     champion: string | null;
   }>(
-    `select t.id, t.name, t.pattern_id, t.handicap, t.status,
+    `select t.id, t.name, t.pattern_id, t.handicap, t.format, t.status,
             (select count(*)::int from tournament_entrants e where e.tournament_id = t.id) as entrants,
             exists (select 1 from tournament_entrants e where e.tournament_id = t.id and e.user_id = $1) as joined,
             (select display_name from users where id = t.champion_id) as champion
@@ -47,6 +59,7 @@ export async function listTournaments(db: Db, me: string) {
     name: t.name,
     patternId: t.pattern_id,
     handicap: t.handicap,
+    format: t.format,
     status: t.status,
     entrants: t.entrants,
     joined: t.joined,
@@ -113,7 +126,10 @@ export async function awardWalkover(pool: Pool, me: string, id: string, matchId:
 export async function startTournament(pool: Pool, me: string, id: string) {
   return transaction(pool, async (c) => {
     const t = (
-      await c.query<{ created_by: string; status: string }>(`select created_by, status from tournaments where id = $1 for update`, [id])
+      await c.query<{ created_by: string; status: string; format: string }>(
+        `select created_by, status, format from tournaments where id = $1 for update`,
+        [id],
+      )
     ).rows[0];
     if (!t) throw new HttpError(404, 'Tournament not found');
     if (t.created_by !== me) throw new HttpError(403, 'Only the organiser can start it');
@@ -136,6 +152,17 @@ export async function startTournament(pool: Pool, me: string, id: string) {
         i + 1,
         e.avg,
       ]);
+    }
+    if (t.format === 'stepladder') {
+      // Everyone bowls a qualifying game first.
+      for (const [i, e] of seeded.entries())
+        await c.query(`insert into tournament_matches (tournament_id, round, position, player1) values ($1, 0, $2, $3)`, [
+          id,
+          i,
+          e.user_id,
+        ]);
+      await c.query(`update tournaments set status = 'running' where id = $1`, [id]);
+      return;
     }
     const rounds = roundCount(seeded.length);
     for (let r = 1; r <= rounds; r++) {
@@ -200,7 +227,7 @@ export async function matchGame(
   return transaction(pool, async (c) => {
     const m = (await c.query<MatchRow>(`select * from tournament_matches where id = $1 for update`, [matchId])).rows[0];
     if (!m || (m.player1 !== me && m.player2 !== me)) throw new HttpError(404, 'Match not found');
-    if (!m.player1 || !m.player2) throw new HttpError(409, 'Your opponent is not decided yet');
+    if (m.round > 0 && (!m.player1 || !m.player2)) throw new HttpError(409, 'Your opponent is not decided yet');
     if (m.winner) throw new HttpError(409, 'This match is over');
     const existing = (
       await c.query<{ id: string; status: string }>(
@@ -239,6 +266,17 @@ export async function onTournamentGameComplete(c: Db, gameId: string) {
   const matchId = rows[0]?.tournament_match_id;
   if (!matchId) return;
   const m = (await c.query<MatchRow>(`select * from tournament_matches where id = $1 for update`, [matchId])).rows[0];
+  if (!m) return; // a qualifying slot removed when qualifying closed
+  if (m.round === 0) {
+    // A qualifying game: done. Once everyone has bowled, build the final.
+    if (m.winner) return;
+    await c.query(`update tournament_matches set winner = player1 where id = $1`, [m.id]);
+    const left = await c.query(`select 1 from tournament_matches where tournament_id = $1 and round = 0 and winner is null`, [
+      m.tournament_id,
+    ]);
+    if (!left.rowCount) await buildStepladder(c, m.tournament_id);
+    return;
+  }
   if (m.winner || !m.player1 || !m.player2) return;
   const games = (
     await c.query<{ owner_id: string; score: number }>(
@@ -269,6 +307,63 @@ export async function onTournamentGameComplete(c: Db, gameId: string) {
   await advance(c, m.tournament_id, m.round, m.position, w === 'a' ? m.player1 : m.player2, rounds);
 }
 
+/** Qualifying scores (with handicap if on), best first; ties go to the higher seed. */
+async function qualifyingScores(c: Db, id: string) {
+  const t = (await c.query<{ handicap: boolean }>(`select handicap from tournaments where id = $1`, [id])).rows[0];
+  const rows = (
+    await c.query<{ user_id: string; score: number; seed: number; average_at_start: number | null; game_id: string }>(
+      `select m.player1 as user_id, p.score, e.seed, e.average_at_start, g.id as game_id
+         from tournament_matches m
+         join games g on g.tournament_match_id = m.id and g.owner_id = m.player1 and g.status = 'complete'
+         join game_players p on p.game_id = g.id and p.slot = 0
+         join tournament_entrants e on e.tournament_id = m.tournament_id and e.user_id = m.player1
+        where m.tournament_id = $1 and m.round = 0`,
+      [id],
+    )
+  ).rows;
+  return rows
+    .map((r) => ({
+      userId: r.user_id,
+      gameId: r.game_id,
+      scratch: r.score,
+      score: r.score + (t.handicap ? handicap(r.average_at_start, HANDICAP_BASE, HANDICAP_PCT) : 0),
+      seed: r.seed,
+    }))
+    .sort((a, b) => b.score - a.score || a.seed - b.seed);
+}
+
+/** Qualifying is over: the top five make the stepladder (unfinished qualifying slots are removed). */
+async function buildStepladder(c: Db, id: string) {
+  const built = await c.query(`select 1 from tournament_matches where tournament_id = $1 and round > 0`, [id]);
+  if (built.rowCount) return;
+  await c.query(`delete from tournament_matches where tournament_id = $1 and round = 0 and winner is null`, [id]);
+  const order = (await qualifyingScores(c, id)).map((q) => q.userId);
+  const ladder = stepladder(order);
+  if (!ladder.length) {
+    await c.query(`update tournaments set status = 'finished', champion_id = $2 where id = $1`, [id, order[0] ?? null]);
+    return;
+  }
+  for (const m of ladder)
+    await c.query(`insert into tournament_matches (tournament_id, round, position, player1, player2) values ($1, $2, 0, $3, $4)`, [
+      id,
+      m.round,
+      m.player1,
+      m.player2,
+    ]);
+}
+
+/** The organiser ends stepladder qualifying early: whoever has bowled goes on (top five to the final). */
+export async function closeQualifying(pool: Pool, me: string, id: string, admin: boolean) {
+  return transaction(pool, async (c) => {
+    const t = await requireOrganiser(c, me, id, admin);
+    const f = (await c.query<{ format: string }>(`select format from tournaments where id = $1 for update`, [id])).rows[0];
+    if (f.format !== 'stepladder' || t.status !== 'running') throw new HttpError(409, 'There is no qualifying to close');
+    const built = await c.query(`select 1 from tournament_matches where tournament_id = $1 and round > 0`, [id]);
+    if (built.rowCount) throw new HttpError(409, 'Qualifying is already over');
+    await buildStepladder(c, id);
+  });
+}
+
 /** The bracket, with names and scores. */
 export async function tournamentDetail(db: Db, me: string, id: string, admin = false) {
   const t = (
@@ -277,10 +372,11 @@ export async function tournamentDetail(db: Db, me: string, id: string, admin = f
       name: string;
       pattern_id: string;
       handicap: boolean;
+      format: 'bracket' | 'stepladder';
       status: string;
       created_by: string;
       champion_id: string | null;
-    }>(`select id, name, pattern_id, handicap, status, created_by, champion_id from tournaments where id = $1`, [id])
+    }>(`select id, name, pattern_id, handicap, format, status, created_by, champion_id from tournaments where id = $1`, [id])
   ).rows[0];
   if (!t) throw new HttpError(404, 'Tournament not found');
   const entrants = (
@@ -313,19 +409,52 @@ export async function tournamentDetail(db: Db, me: string, id: string, admin = f
     const g = games.find((x) => x.match === match && x.owner_id === user);
     return g?.status === 'complete' ? g.id : null;
   };
+  const ladder = t.format === 'stepladder';
+  // Stepladder qualifying: everyone's game (round 0).
+  const qualifyingRows = matches.filter((m) => m.round === 0);
+  const ranked = ladder ? await qualifyingScores(db, id) : [];
+  const qualifying = ladder
+    ? entrants
+        .filter((e) => e.seed != null)
+        .map((e) => {
+          const q = ranked.find((r) => r.userId === e.user_id);
+          const row = qualifyingRows.find((m) => m.player1 === e.user_id);
+          return {
+            name: e.name,
+            isYou: e.user_id === me,
+            score: q?.scratch ?? null,
+            handicap: t.handicap ? hdcpOf(e.user_id) : 0,
+            total: q?.score ?? null,
+            gameId: q?.gameId ?? null,
+            /** Still to bowl (null once qualifying is over and they didn't). */
+            pending: !q && !!row,
+            matchId: row?.id ?? null,
+          };
+        })
+        .sort((a, b) => (b.total ?? -1) - (a.total ?? -1))
+    : null;
+  const myQualifier = ladder ? qualifyingRows.find((m) => m.player1 === me && !m.winner) : undefined;
   return {
     id: t.id,
     name: t.name,
     patternId: t.pattern_id,
     handicap: t.handicap,
+    format: t.format,
     status: t.status,
+    /** Stepladder: qualifying standings, and whether qualifying is still open. */
+    qualifying,
+    qualifyingOpen: ladder && t.status === 'running' && rounds === 0,
+    finalists: ladder ? Math.min(5, ranked.length) : null,
+    myQualifier: myQualifier
+      ? { matchId: myQualifier.id, started: games.some((g) => g.match === myQualifier.id && g.owner_id === me) }
+      : null,
     isOrganiser: t.created_by === me,
     canManage: t.created_by === me || admin,
     champion: name(t.champion_id),
     entrants: entrants.map((e) => ({ name: e.name, seed: e.seed, average: e.average_at_start, isYou: e.user_id === me })),
     rounds: Array.from({ length: rounds }, (_, i) => ({
       round: i + 1,
-      name: roundName(i + 1, rounds),
+      name: ladder ? stepladderRoundName(i + 1, rounds) : roundName(i + 1, rounds),
       matches: matches
         .filter((m) => m.round === i + 1)
         .map((m) => ({

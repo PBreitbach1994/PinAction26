@@ -277,4 +277,69 @@ describe('online to-do', () => {
     await bowl(me, g, game90);
     expect((await api('GET', '/api/online/todo', me)).json().todo).toMatchObject({ leagues: 0, total: 2 });
   });
+
+  it('stepladder: everyone qualifies with one game, the top five bowl the ladder, and the organiser can close qualifying', async () => {
+    // k strikes, then nine-and-a-miss frames: more strikes, higher score.
+    const game = (k: number) => [...Array(k).fill(STRIKE), ...Array.from({ length: 2 * (10 - k) }, () => NINE)];
+    const users = ['sla', 'slb', 'slc', 'sld', 'sle', 'slf'].map((u) => `${u}@example.com`);
+    const id = (await api('POST', '/api/tournaments', users[0], { name: 'TV Finals', patternId: 'house-40', format: 'stepladder' })).json()
+      .id;
+    for (const u of users.slice(1)) expect((await api('POST', `/api/tournaments/${id}/join`, u)).statusCode).toBe(204);
+    expect((await api('POST', `/api/tournaments/${id}/start`, users[0])).statusCode).toBe(204);
+    let tt = (await api('GET', `/api/tournaments/${id}`, users[5])).json().tournament;
+    expect(tt).toMatchObject({ format: 'stepladder', qualifyingOpen: true, rounds: [] });
+    expect(tt.qualifying).toHaveLength(6);
+    expect(tt.myQualifier).toMatchObject({ started: false });
+    const nameOf = new Map<string, string>();
+    for (const [i, u] of users.entries()) {
+      const me = (await api('GET', '/api/me', u)).json().user;
+      nameOf.set(u, me.displayName);
+      void i;
+    }
+
+    // Five bowl their qualifier (sla best ... sle worst); slf doesn't.
+    for (const [i, u] of users.slice(0, 5).entries()) {
+      const mine = (await api('GET', `/api/tournaments/${id}`, u)).json().tournament.myQualifier;
+      const g = (await api('POST', `/api/tournaments/${id}/matches/${mine.matchId}/game`, u, setup)).json().id;
+      await bowl(u, g, game(5 - i));
+    }
+    tt = (await api('GET', `/api/tournaments/${id}`, users[5])).json().tournament;
+    expect(tt.qualifyingOpen).toBe(true);
+    expect(tt.qualifying.slice(0, 5).map((q: { name: string }) => q.name)).toEqual(users.slice(0, 5).map((u) => nameOf.get(u)));
+    expect(tt.qualifying[5]).toMatchObject({ pending: true, total: null });
+    expect((await api('GET', '/api/online/todo', users[5])).json().todo.tournaments).toBe(1);
+
+    // Only the organiser closes qualifying; slf is out.
+    expect((await api('POST', `/api/tournaments/${id}/close-qualifying`, users[1])).statusCode).toBe(403);
+    expect((await api('POST', `/api/tournaments/${id}/close-qualifying`, users[0])).statusCode).toBe(204);
+    expect((await api('POST', `/api/tournaments/${id}/close-qualifying`, users[0])).statusCode).toBe(409);
+    tt = (await api('GET', `/api/tournaments/${id}`, users[5])).json().tournament;
+    expect(tt.qualifyingOpen).toBe(false);
+    expect(tt.finalists).toBe(5);
+    expect(tt.qualifying[5]).toMatchObject({ pending: false });
+    expect((await api('GET', '/api/online/todo', users[5])).json().todo.tournaments).toBe(0);
+    expect(tt.rounds.map((r: { name: string }) => r.name)).toEqual(['Match 1', 'Match 2', 'Match 3', 'Title match']);
+    const n = (i: number) => nameOf.get(users[i]);
+    expect(tt.rounds[0].matches[0]).toMatchObject({ player1: n(4), player2: n(3) });
+    expect(tt.rounds[3].matches[0]).toMatchObject({ player1: null, player2: n(0) });
+
+    // Match 1: the 5th qualifier upsets the 4th and climbs.
+    const m1 = tt.rounds[0].matches[0];
+    for (const [u, rec] of [
+      [users[4], game300],
+      [users[3], game90],
+    ] as const) {
+      const g = (await api('POST', `/api/tournaments/${id}/matches/${m1.id}/game`, u, setup)).json().id;
+      await bowl(u, g, rec);
+    }
+    tt = (await api('GET', `/api/tournaments/${id}`, users[0])).json().tournament;
+    expect(tt.rounds[1].matches[0]).toMatchObject({ player1: n(4), player2: n(2) });
+    // The rest by walkover, all the way to the title.
+    for (const r of [1, 2, 3]) {
+      const m = (await api('GET', `/api/tournaments/${id}`, users[0])).json().tournament.rounds[r].matches[0];
+      expect((await api('POST', `/api/tournaments/${id}/matches/${m.id}/walkover`, users[0], { winner: 1 })).statusCode).toBe(204);
+    }
+    tt = (await api('GET', `/api/tournaments/${id}`, users[0])).json().tournament;
+    expect(tt).toMatchObject({ status: 'finished', champion: n(4) });
+  });
 });

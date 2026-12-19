@@ -446,6 +446,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = await requireUser(req);
     return { todo: await onlineTodo(opts.pool, user.id) };
   });
+  app.post('/api/tournaments/:id/close-qualifying', async (req, reply) => {
+    const user = await requireUser(req);
+    await tournaments.closeQualifying(opts.pool, user.id, gameIdSchema.parse(req.params).id, user.admin);
+    return reply.status(204).send();
+  });
   app.post('/api/tournaments/:id/start', async (req, reply) => {
     const user = await requireUser(req);
     await tournaments.startTournament(opts.pool, user.id, gameIdSchema.parse(req.params).id);

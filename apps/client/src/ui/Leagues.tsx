@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'preact/hooks';
 import { getOilPattern, OIL_PATTERNS } from '@pinaction/core';
-import { api, type BracketMatch, type LeagueDetail, type LeagueSummary, type TournamentDetail, type TournamentSummary } from '../net/api';
+import {
+  api,
+  type BracketMatch,
+  type LeagueDetail,
+  type LeagueSummary,
+  type TournamentDetail,
+  type TournamentSummary,
+  type TournamentFormat,
+} from '../net/api';
 import { settings } from '../settings';
 import { WatchButton } from './watch';
 
@@ -334,6 +342,7 @@ export function Tournaments({
   const [name, setName] = useState('');
   const [patternId, setPatternId] = useState(settings.value.patternId);
   const [handicap, setHandicap] = useState(false);
+  const [format, setFormat] = useState<TournamentFormat>('bracket');
   const [message, setMessage] = useState<Msg>(null);
   const load = () => api.tournaments().then(setList, (e) => setMessage(errorOf(e)));
   useEffect(() => void load(), []);
@@ -342,15 +351,16 @@ export function Tournaments({
   return (
     <section class="tournaments">
       <p class="muted">
-        Knockout brackets. Sign up, and when the organiser starts it, bowlers are seeded by average. Each match is one game each, bowled
-        whenever you like; the winner moves on.
+        Sign up, and the organiser starts it. Every match is one game each, bowled whenever you like. <b>Knockout</b>: seeded by average,
+        the winner of each match moves on. <b>Stepladder</b>: everyone bowls a qualifying game, then the top five bowl a TV-style final: 5th
+        v 4th, the winner v 3rd, then 2nd, then the title match against the top qualifier.
       </p>
       <h3>New tournament</h3>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
           try {
-            const id = await api.createTournament({ name, patternId, handicap });
+            const id = await api.createTournament({ name, patternId, handicap, format });
             setName('');
             setOpen(id);
           } catch (err) {
@@ -363,6 +373,13 @@ export function Tournaments({
           <input value={name} maxLength={40} required onInput={(e) => setName(e.currentTarget.value)} placeholder="Holiday Open" />
         </label>
         <PatternSelect value={patternId} onChange={setPatternId} label="Tournament oil pattern" />
+        <label>
+          Format
+          <select value={format} onChange={(e) => setFormat(e.currentTarget.value as TournamentFormat)} aria-label="Tournament format">
+            <option value="bracket">Knockout bracket</option>
+            <option value="stepladder">Qualifying + stepladder final</option>
+          </select>
+        </label>
         <label class="check">
           <input type="checkbox" checked={handicap} onChange={(e) => setHandicap(e.currentTarget.checked)} /> Handicap (90% of 220)
         </label>
@@ -382,6 +399,7 @@ export function Tournaments({
                 <div class="muted small">
                   {getOilPattern(t.patternId).name} · {t.entrants} {t.entrants === 1 ? 'bowler' : 'bowlers'}
                   {t.handicap ? ' · handicap' : ''}
+                  {t.format === 'stepladder' ? ' · stepladder' : ''}
                 </div>
               </div>
               <div class="challenge-best small">
@@ -443,8 +461,8 @@ function TournamentView({
     <section class="tournament-view">
       <h3>{t.name}</h3>
       <p class="muted small">
-        {getOilPattern(t.patternId).name} · {t.handicap ? 'handicap' : 'scratch'} · {t.entrants.length}{' '}
-        {t.entrants.length === 1 ? 'bowler' : 'bowlers'}
+        {getOilPattern(t.patternId).name} · {t.handicap ? 'handicap' : 'scratch'} · {t.format === 'stepladder' ? 'stepladder · ' : ''}
+        {t.entrants.length} {t.entrants.length === 1 ? 'bowler' : 'bowlers'}
       </p>
       {t.champion && <p class="champion">🏆 Champion: {t.champion}</p>}
       {t.status === 'registration' && (
@@ -472,7 +490,28 @@ function TournamentView({
           {myMatch.player1 && t.entrants.find((e) => e.isYou)?.name === myMatch.player1 ? myMatch.player2 : myMatch.player1}
         </button>
       )}
+      {t.myQualifier && (
+        <button
+          class="primary"
+          onClick={() => onBowl({ getGameId: () => api.matchGame(id, t.myQualifier!.matchId, setup()), backLabel: 'Back to tournament' })}
+        >
+          {t.myQualifier.started ? 'Continue your qualifying game' : 'Bowl your qualifying game'}
+        </button>
+      )}
       {message && <p class="error">{message.text}</p>}
+      {t.qualifying && t.status !== 'registration' && (
+        <Qualifying
+          t={t}
+          onClose={
+            t.canManage && t.qualifyingOpen
+              ? () => {
+                  if (window.confirm("Close qualifying now? Anyone who hasn't bowled is out, and the top five bowl the final."))
+                    void act(() => api.closeQualifying(id))();
+                }
+              : undefined
+          }
+        />
+      )}
       {t.rounds.length > 0 ? (
         <div class="bracket">
           {t.rounds.map((r) => (
@@ -499,7 +538,7 @@ function TournamentView({
             </div>
           ))}
         </div>
-      ) : (
+      ) : t.qualifying && t.status !== 'registration' ? null : (
         <>
           <h4>Signed up</h4>
           <ul class="pairings">
@@ -535,6 +574,53 @@ function TournamentView({
         </p>
       )}
       <button onClick={onBack}>All tournaments</button>
+    </section>
+  );
+}
+
+/** Stepladder qualifying: everyone's game, best first; the top five make the final. */
+function Qualifying({ t, onClose }: { t: TournamentDetail; onClose?: () => void }) {
+  const q = t.qualifying ?? [];
+  const cut = t.finalists ?? 5;
+  return (
+    <section class="qualifying">
+      <h4>Qualifying{t.qualifyingOpen ? '' : ' (final)'}</h4>
+      <table class="league-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Bowler</th>
+            <th>Score</th>
+            {t.handicap && <th>Hdcp</th>}
+            {t.handicap && <th>Total</th>}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {q.map((e, i) => (
+            <tr key={e.name} class={`${e.isYou ? 'you' : ''}${e.total != null && i < cut ? ' finalist' : ''}`}>
+              <td>{e.total != null ? i + 1 : ''}</td>
+              <td>{e.name}</td>
+              <td>{e.score ?? (e.pending ? 'to bowl' : 'did not bowl')}</td>
+              {t.handicap && <td>{e.total != null ? e.handicap : ''}</td>}
+              {t.handicap && <td>{e.total ?? ''}</td>}
+              <td>
+                <WatchButton gameId={e.gameId} label={`Watch ${e.name}'s qualifying game`} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p class="muted small">
+        {t.qualifyingOpen
+          ? 'The top five make the stepladder final, which starts when everyone has bowled.'
+          : 'The top five bowl the stepladder final below.'}
+      </p>
+      {onClose && (
+        <button class="small" onClick={onClose}>
+          Close qualifying now
+        </button>
+      )}
     </section>
   );
 }

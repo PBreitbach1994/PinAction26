@@ -106,6 +106,7 @@ export interface TournamentSummary {
   name: string;
   patternId: string;
   handicap: boolean;
+  format?: TournamentFormat;
   status: 'registration' | 'running' | 'finished';
   entrants: number;
   joined: boolean;
@@ -161,11 +162,28 @@ export interface BracketMatch {
   myGameDone: boolean;
   bye: boolean;
 }
+export type TournamentFormat = 'bracket' | 'stepladder';
+
+export interface QualifyingEntry {
+  name: string;
+  isYou: boolean;
+  score: number | null;
+  handicap: number;
+  total: number | null;
+  gameId: string | null;
+  pending: boolean;
+}
+
 export interface TournamentDetail {
   id: string;
   name: string;
   patternId: string;
   handicap: boolean;
+  format?: TournamentFormat;
+  qualifying?: QualifyingEntry[] | null;
+  qualifyingOpen?: boolean;
+  finalists?: number | null;
+  myQualifier?: { matchId: string; started: boolean } | null;
   status: 'registration' | 'running' | 'finished';
   isOrganiser: boolean;
   canManage: boolean;
@@ -384,13 +402,14 @@ export const api = {
   // Tournaments
   tournaments: () => request<{ tournaments: TournamentSummary[] }>('GET', '/api/tournaments').then((r) => r.tournaments),
   tournament: (id: string) => request<{ tournament: TournamentDetail }>('GET', `/api/tournaments/${id}`).then((r) => r.tournament),
-  createTournament: (t: { name: string; patternId: string; handicap: boolean }) =>
+  createTournament: (t: { name: string; patternId: string; handicap: boolean; format?: TournamentFormat }) =>
     request<{ id: string }>('POST', '/api/tournaments', t).then((r) => r.id),
   joinTournament: (id: string) => request<void>('POST', `/api/tournaments/${id}/join`),
   leaveTournament: (id: string) => request<void>('POST', `/api/tournaments/${id}/leave`),
   deleteTournament: (id: string) => request<void>('DELETE', `/api/tournaments/${id}`),
   walkover: (id: string, matchId: string, winner: 1 | 2) =>
     request<void>('POST', `/api/tournaments/${id}/matches/${matchId}/walkover`, { winner }),
+  closeQualifying: (id: string) => request<void>('POST', `/api/tournaments/${id}/close-qualifying`),
   startTournament: (id: string) => request<void>('POST', `/api/tournaments/${id}/start`),
   matchGame: (id: string, matchId: string, setup: Setup) =>
     request<{ id: string }>('POST', `/api/tournaments/${id}/matches/${matchId}/game`, setup).then((r) => r.id),

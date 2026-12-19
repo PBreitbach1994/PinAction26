@@ -1644,3 +1644,9 @@ canvas.test-drive-lane {
   border-radius: 8px;
   margin-bottom: 0.75rem;
 }
+
+/* Stepladder qualifying */
+.qualifying tr.finalist td:first-child {
+  color: var(--accent, #3ee6e0);
+  font-weight: 700;
+}

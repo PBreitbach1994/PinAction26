@@ -258,4 +258,12 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table games add constraint games_pair_lane check (not pair or (lane between 1 and 23 and lane % 2 = 1));
     `,
   },
+  {
+    name: '011_stepladder',
+    sql: `
+      -- Knockout bracket, or a qualifying game each and a stepladder final for the top five.
+      -- Stepladder qualifying games are round 0 (one row per bowler, no opponent).
+      alter table tournaments add column format text not null default 'bracket' check (format in ('bracket', 'stepladder'));
+    `,
+  },
 ];

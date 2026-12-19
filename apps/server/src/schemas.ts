@@ -196,7 +196,9 @@ export const createLeagueSchema = z
     handicapPct: z.number().int().min(0).max(100).default(90),
   })
   .strict();
-export const createTournamentSchema = z.object({ name: name(40), patternId, handicap: z.boolean().default(false) }).strict();
+export const createTournamentSchema = z
+  .object({ name: name(40), patternId, handicap: z.boolean().default(false), format: z.enum(['bracket', 'stepladder']).default('bracket') })
+  .strict();
 export const matchParams = z.object({ id: z.uuid(), matchId: z.uuid() });
 
 export const walkoverSchema = z.object({ winner: z.union([z.literal(1), z.literal(2)]) }).strict();
