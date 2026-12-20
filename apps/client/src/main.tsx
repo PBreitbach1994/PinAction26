@@ -11,7 +11,7 @@ import { sound } from './audio';
 import { refreshAccount, startSync } from './net/account';
 import { live, liveRoom, type LiveShot } from './net/live';
 import { setUpApp } from './net/install';
-import { Governor } from './render/governor';
+import { Governor, isSoftwareRenderer } from './render/governor';
 import './styles.css';
 
 const controller = signal<GameController | null>(null);
@@ -31,6 +31,14 @@ async function boot() {
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
   const R = await initPhysics();
   const scene = new LaneScene(canvas);
+  // Drawing without the graphics card (acceleration off in the browser) is many times slower: say so, and start on Low.
+  const gpu = scene.gpuName();
+  if (isSoftwareRenderer(gpu) && !navigator.webdriver) {
+    if (settings.value.quality === 'auto') governor = new Governor('low');
+    governorFor = settings.value.quality;
+    game.notice.value =
+      "Your browser is drawing the game without the graphics card, which makes it slow. Turn on hardware acceleration (Chrome/Edge: Settings > System > 'Use graphics acceleration when available'), then restart the browser.";
+  }
   scene.setCenter(settings.value.centerId);
   const ctl = new GameController(R, scene);
 

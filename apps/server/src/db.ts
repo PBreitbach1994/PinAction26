@@ -5,7 +5,11 @@ export type Pool = pg.Pool;
 export type Db = pg.Pool | pg.PoolClient;
 
 export function createPool(connectionString: string): pg.Pool {
-  return new pg.Pool({ connectionString, max: 10 });
+  const pool = new pg.Pool({ connectionString, max: 10 });
+  // An idle connection dropped by the database (a restart, an update) is just
+  // replaced on the next query; without a handler it would crash the server.
+  pool.on('error', (err) => console.warn(`Database connection dropped: ${err.message}`));
+  return pool;
 }
 
 /** Applies any migrations not yet applied. Safe to run from several processes at once. */

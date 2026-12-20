@@ -35,3 +35,18 @@ describe('the graphics governor', () => {
     expect(g.frame(5000, true)).toBeNull();
   });
 });
+
+describe('spotting a browser drawing without the graphics card', () => {
+  it('knows the software renderers', async () => {
+    const { isSoftwareRenderer } = await import('../src/render/governor');
+    for (const name of [
+      'Google SwiftShader',
+      'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))',
+      'llvmpipe (LLVM 15.0.7, 256 bits)',
+      'Microsoft Basic Render Driver',
+    ])
+      expect(isSoftwareRenderer(name), name).toBe(true);
+    for (const name of ['ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)', 'Apple M2', 'Adreno (TM) 740', null])
+      expect(isSoftwareRenderer(name), String(name)).toBe(false);
+  });
+});

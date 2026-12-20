@@ -73,3 +73,8 @@ export class Governor {
     return STEPS[this.step];
   }
 }
+
+/** A renderer name from WebGL that means the browser draws on the CPU (no graphics card). */
+export function isSoftwareRenderer(name: string | null): boolean {
+  return !!name && /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+}

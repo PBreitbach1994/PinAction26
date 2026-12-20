@@ -20,6 +20,8 @@ export async function createTestDb() {
   const url = new URL(ADMIN_URL);
   url.pathname = `/${name}`;
   const pool = new pg.Pool({ connectionString: url.toString(), max: 5 });
+  // As in production (db.ts): a dropped idle connection is not an error.
+  pool.on('error', () => {});
   await migrate(pool);
   return {
     pool,

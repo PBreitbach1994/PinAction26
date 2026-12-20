@@ -373,6 +373,13 @@ export class LaneScene {
     }
   }
 
+  /** The graphics hardware's name as the browser reports it (null if it won't say). */
+  gpuName(): string | null {
+    const gl = this.renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
+  }
+
   /** What the last frame drew (for ?debug). */
   stats() {
     const r = this.renderer.info.render;
