@@ -1816,3 +1816,21 @@ canvas.test-drive-lane {
 .server-health summary {
   cursor: pointer;
 }
+
+/* Career seasons and tours */
+.badge.off {
+  background: rgba(255, 93, 115, 0.2);
+  color: #ff8a9a;
+}
+.season-recap {
+  border-radius: 10px;
+  padding: 0.6rem 0.75rem;
+  background: rgba(62, 230, 224, 0.08);
+  border: 1px solid rgba(62, 230, 224, 0.3);
+}
+.upcoming li.locked {
+  opacity: 0.55;
+}
+.age-setter {
+  margin-bottom: 0.75rem;
+}

@@ -1,115 +1,162 @@
 import { describe, expect, it } from 'vitest';
-import { getEvent, newCareer, tierMinLevels, type CareerState } from '../src/career';
+import { getEvent, newCareer, type CareerState } from '../src/career';
 import {
   applyContractEvent,
+  arsenalRule,
+  ballAllowed,
+  COMPANIES,
+  contractMidSeason,
   contractOffers,
-  keptBallRule,
-  MAX_STRIKES,
+  contractSeasonEnd,
+  eligibleLevel,
+  eventIncentives,
+  normaliseContract,
+  payFor,
   releaseContract,
   shopPrice,
   signContract,
   SPONSORS,
+  STEPLADDER_INCENTIVES,
 } from '../src/contracts';
 import { BALLS, getBall } from '../src/balls';
+import { normaliseCareer } from '../src/tours';
 
-const LV = tierMinLevels();
-const ev = getEvent('league-night')!;
-const career = (patch: Partial<CareerState> = {}): CareerState => ({ ...newCareer('tweener', 'right'), ...patch });
-const STORM = 'storm-alpha-crux';
-const PLASTIC = 'brunswick-tzone';
-const OTHER = BALLS.find((b) => b.brand === 'Hammer')!.id;
+const career = (patch: Partial<CareerState> = {}): CareerState => ({
+  ...normaliseCareer(newCareer('tweener', 'right'), () => 7),
+  ...patch,
+});
+const ball = (brand: string, plastic = false) => BALLS.find((b) => b.brand === brand && (b.coverstock === 'plastic') === plastic)!.id;
 
-describe('sponsorship contracts', () => {
-  it('every sponsor makes balls in the catalogue', () => {
+describe('companies and sponsors', () => {
+  it('every brand in the catalogue belongs to a company, and every sponsor makes balls', () => {
+    for (const b of BALLS.filter((x) => x.brand !== 'PinAction'))
+      expect(
+        COMPANIES.some((c) => c.brands.includes(b.brand)),
+        b.brand,
+      ).toBe(true);
     for (const s of SPONSORS)
       expect(
         BALLS.some((b) => b.brand === s.brand),
         s.brand,
       ).toBe(true);
-    expect(getBall(PLASTIC).coverstock).toBe('plastic');
+  });
+});
+
+describe('staff levels', () => {
+  it('nothing until noticed; then advisory, regional, national and pro as the career grows', () => {
+    expect(eligibleLevel(career())).toBeNull();
+    expect(eligibleLevel(career({ level: 3 }))).toBe('advisory');
+    expect(eligibleLevel(career({ level: 10 }))).toBe('regional');
+    expect(eligibleLevel(career({ level: 18 }))).toBe('national');
+    expect(eligibleLevel(career({ level: 15, titles: { national: 2 } }))).toBe('pro');
   });
 
-  it('no offers until the bowler is noticed; then two or three, sized to the tier, changing after each event', () => {
-    expect(contractOffers(career(), LV)).toEqual([]);
-    const local = contractOffers(career({ level: 3 }), LV);
-    expect(local.length).toBeGreaterThanOrEqual(2);
-    expect(local.length).toBeLessThanOrEqual(3);
-    expect(new Set(local.map((o) => o.sponsorId)).size).toBe(local.length);
-    const pro = contractOffers(career({ level: 25 }), LV);
-    expect(Math.min(...pro.map((o) => o.perEvent))).toBeGreaterThan(Math.max(...local.map((o) => o.perEvent)));
-    expect(contractOffers(career({ level: 3 }), LV)).toEqual(local); // deterministic
-    expect(contractOffers(career({ level: 3, eventsPlayed: 1 }), LV)).not.toEqual(local);
-  });
-
-  it('signing pays the bonus; only offers on the table can be signed, and one contract at a time', () => {
-    const s0 = career({ level: 3 });
-    const offer = contractOffers(s0, LV)[0];
-    const s1 = signContract(s0, offer.id, LV);
-    expect(s1.money).toBe(s0.money + offer.signingBonus);
-    expect(s1.contract).toMatchObject({ sponsorId: offer.sponsorId, eventsDone: 0, strikes: 0 });
-    expect(() => signContract(s1, offer.id, LV)).toThrow(/already/);
-    expect(() => signContract(s0, 'storm:99:0', LV)).toThrow(/no longer/);
-    expect(contractOffers(s1, LV)).toEqual([]);
-  });
-
-  it("the ball rule: the sponsor's brand for 90% of reactive throws; spare balls don't count", () => {
-    const c = { sponsorId: 'storm' };
-    expect(keptBallRule(c, [...Array(10).fill(STORM), ...Array(8).fill(PLASTIC)])).toBe(true);
-    expect(keptBallRule(c, [...Array(9).fill(STORM), OTHER])).toBe(true);
-    expect(keptBallRule(c, [...Array(8).fill(STORM), OTHER, OTHER])).toBe(false);
-    expect(keptBallRule(c, [PLASTIC, PLASTIC])).toBe(false);
-  });
-
-  it('pays per event and bonuses; misses pay nothing and count a strike; two strikes end it', () => {
-    const s0 = career({ level: 3 });
-    const storm = contractOffers(s0, LV).find((o) => o.sponsorId === 'storm') ?? contractOffers(s0, LV)[0];
-    const brandBall = BALLS.find(
-      (b) => b.brand === SPONSORS.find((s) => s.id === storm.sponsorId)!.brand && b.coverstock !== 'plastic',
-    )!.id;
-    let s = signContract(s0, storm.id, LV);
-    const won = applyContractEvent(s, ev, { place: 1 }, Array(30).fill(brandBall), [200, 210, 190]);
-    expect(won.payout).toMatchObject({ kept: true, fee: storm.perEvent, bonus: storm.winBonus });
-    expect(won.state.money).toBe(s.money + storm.perEvent + storm.winBonus);
-    s = won.state;
-    for (let i = 0; i < MAX_STRIKES; i++) {
-      const r = applyContractEvent(s, ev, { place: 1 }, Array(30).fill(OTHER), [200]);
-      expect(r.payout).toMatchObject({ kept: false, fee: 0, bonus: 0 });
-      s = r.state;
+  it('each company offers the level earned, with one of its brands as primary; deterministic, new after each event', () => {
+    const s = career({ level: 10 });
+    const offers = contractOffers(s);
+    expect(offers.map((o) => o.companyId)).toEqual(COMPANIES.map((c) => c.id));
+    for (const o of offers) {
+      expect(o.level).toBe('regional');
+      expect(SPONSORS.find((x) => x.id === o.sponsorId)!.companyId).toBe(o.companyId);
     }
-    expect(s.contract).toBeNull();
-    expect(s.contractHistory?.[0]).toMatchObject({ sponsorId: storm.sponsorId, outcome: 'ended (ball rule)' });
+    expect(contractOffers(s)).toEqual(offers);
+    expect(contractOffers({ ...s, eventsPlayed: s.eventsPlayed + 1 })).not.toEqual(offers);
+  });
+});
+
+describe('a contract', () => {
+  const signed = () => {
+    const s = career({ level: 10 });
+    const offer = contractOffers(s).find((o) => o.companyId === 'spi')!;
+    return { offer, s: signContract(s, offer.id) };
+  };
+
+  it('signing pays the first half of the staff budget as credit; one at a time; only offers on the table', () => {
+    const { offer, s } = signed();
+    expect(s.staffCredit).toBe(Math.round(offer.budget / 2));
+    expect(s.contract).toMatchObject({ companyId: 'spi', seasonsLeft: offer.seasons, earned: Math.round(offer.budget / 2) });
+    expect(() => signContract(s, offer.id)).toThrow(/already/);
+    expect(() => signContract(career({ level: 10 }), 'spi:storm:regional:9:9')).toThrow(/no longer/);
   });
 
-  it('finishing with the goal average earns a renewal on better terms', () => {
-    const s0 = career({ level: 3 });
-    const offer = contractOffers(s0, LV)[0];
-    const brandBall = BALLS.find(
-      (b) => b.brand === SPONSORS.find((s) => s.id === offer.sponsorId)!.brand && b.coverstock !== 'plastic',
-    )!.id;
-    let s = signContract(s0, offer.id, LV);
-    for (let i = 0; i < offer.events; i++) {
-      s = applyContractEvent(s, ev, { place: 8 }, Array(30).fill(brandBall), [250, 250, 250]).state;
-      s = { ...s, eventsPlayed: s.eventsPlayed + 1 };
-    }
-    expect(s.contract).toBeNull();
-    expect(s.contractHistory?.[0].outcome).toBe('goal met');
-    const renewal = contractOffers(s, LV).find((o) => o.renewal)!;
+  it("is exclusive to the company's family of brands, spare ball included", () => {
+    const { s } = signed();
+    expect(ballAllowed(s.contract, ball('Storm'))).toBe(true);
+    expect(ballAllowed(s.contract, ball('Roto Grip'))).toBe(true); // same company
+    expect(ballAllowed(s.contract, ball('Hammer'))).toBe(false);
+    expect(ballAllowed(s.contract, ball('Storm', true))).toBe(true);
+    expect(ballAllowed(s.contract, ball('Brunswick', true))).toBe(false); // SPI makes its own spare balls
+    expect(ballAllowed(null, ball('Hammer'))).toBe(true);
+    // Motiv makes no plastic ball: any spare ball is allowed.
+    expect(ballAllowed({ companyId: 'motiv' }, ball('Brunswick', true))).toBe(true);
+    expect(ballAllowed({ companyId: 'motiv' }, ball('Storm'))).toBe(false);
+  });
+
+  it('at least half of the company balls in the bag must be the primary brand', () => {
+    const { s } = signed();
+    const primary = SPONSORS.find((x) => x.id === s.contract!.sponsorId)!.brand;
+    const other = ['Storm', 'Roto Grip', '900 Global'].find((b) => b !== primary)!;
+    expect(arsenalRule(s.contract, [ball(primary), ball(other)])).toBeNull();
+    expect(arsenalRule(s.contract, [ball(primary), ball(other), ball(other)])).toMatch(/at least half/);
+    expect(arsenalRule(s.contract, [ball('Hammer')])).toMatch(/carry at least one/);
+  });
+
+  it('pays stepladder incentives by place and broadcast (majors more), titles and a televised 300', () => {
+    const masters = getEvent('national-masters')!;
+    const inc = eventIncentives(masters, { place: 1 }, [300], 1);
+    expect(inc.map((i) => i.amount)).toEqual([STEPLADDER_INCENTIVES.network.major[0], 5000]);
+    expect(eventIncentives(getEvent('nat-ws-shark')!, { place: 3 }, [210], 1)[0].amount).toBe(STEPLADDER_INCENTIVES.livestream.standard[2]);
+    // Didn't make the final (no ladder games): nothing.
+    expect(eventIncentives(masters, { place: 9 }, [], 1)).toEqual([]);
+    expect(eventIncentives(getEvent('reg-west-ventura')!, { place: 1 }, [], 1)[0].amount).toBe(500);
+    const { s } = signed();
+    const r = applyContractEvent(s, masters, { place: 2 }, [220, 230], [240]);
+    expect(r.state.money).toBe(s.money + STEPLADDER_INCENTIVES.network.major[1]);
+    expect(r.state.contract!.games).toEqual([220, 230, 240]);
+  });
+
+  it('second budget half mid-season; at season end awards and retainer, credit lost, renewal when the target is met', () => {
+    const { offer, s } = signed();
+    const mid = contractMidSeason({ ...s, season: { ...s.season!, week: 9 } });
+    expect(mid.staffCredit).toBe(Math.round(offer.budget / 2) * 2);
+    expect(contractMidSeason(mid).staffCredit).toBe(mid.staffCredit); // once
+    let st: CareerState = { ...mid, contract: { ...mid.contract!, seasonsLeft: 1, games: [250, 250] } };
+    st = contractSeasonEnd(st, [{ tour: 'regional', kind: 'poy' }], 1);
+    expect(st.money).toBe(mid.money + 1000);
+    expect(st.contract).toBeNull();
+    expect(st.staffCredit).toBe(0);
+    expect(st.contractHistory?.[0]).toMatchObject({ sponsorId: offer.sponsorId, outcome: 'goal met' });
+    const renewal = contractOffers(st).find((o) => o.renewal)!;
     expect(renewal.sponsorId).toBe(offer.sponsorId);
     expect(renewal.discountPct).toBeGreaterThan(offer.discountPct);
   });
 
-  it("the sponsor's balls are cheaper in the pro shop; releasing ends the deal", () => {
-    const s0 = career({ level: 3 });
-    const offer = contractOffers(s0, LV)[0];
-    const s = signContract(s0, offer.id, LV);
-    const brand = SPONSORS.find((x) => x.id === offer.sponsorId)!.brand;
-    const theirs = BALLS.find((b) => b.brand === brand && (b.price ?? 0) > 0)!;
-    const notTheirs = BALLS.find((b) => b.brand !== brand && b.brand !== 'PinAction' && (b.price ?? 0) > 0)!;
+  it('staff price and staff credit on company balls only; releasing ends it', () => {
+    const { offer, s } = signed();
+    const theirs = BALLS.find((b) => b.brand === 'Storm' && (b.price ?? 0) > 100)!;
+    const notTheirs = BALLS.find((b) => b.brand === 'Hammer' && (b.price ?? 0) > 0)!;
     expect(shopPrice(s, theirs.id)).toBe(Math.round(theirs.price! * (1 - offer.discountPct / 100)));
     expect(shopPrice(s, notTheirs.id)).toBe(notTheirs.price);
-    const released = releaseContract(s);
-    expect(released.contract).toBeNull();
-    expect(released.contractHistory?.[0].outcome).toBe('released');
-    expect(shopPrice(released, theirs.id)).toBe(theirs.price);
+    const pay = payFor(s, theirs.id);
+    expect(pay.credit).toBe(Math.min(s.staffCredit!, shopPrice(s, theirs.id)));
+    expect(pay.credit + pay.cash).toBe(shopPrice(s, theirs.id));
+    expect(payFor(s, notTheirs.id)).toEqual({ credit: 0, cash: notTheirs.price });
+    const r = releaseContract(s);
+    expect(r).toMatchObject({ contract: null, staffCredit: 0 });
+    expect(r.contractHistory?.[0].outcome).toBe('released');
+  });
+
+  it('brings an old (event-based) contract up to date', () => {
+    const old = { ...career({ level: 5 }), contract: { id: 'storm:3:0', sponsorId: 'storm', tier: 0, earned: 120, games: [200] } as never };
+    const s = normaliseContract(old);
+    expect(s.contract).toMatchObject({
+      companyId: 'spi',
+      sponsorId: 'storm',
+      level: 'advisory',
+      seasonsLeft: 1,
+      earned: 120,
+      games: [200],
+    });
+    expect(getBall(ball('Storm')).brand).toBe('Storm');
   });
 });

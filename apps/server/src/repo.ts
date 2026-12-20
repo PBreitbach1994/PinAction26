@@ -11,7 +11,7 @@ import {
 import type { Replayer } from './replayer';
 import type { z } from 'zod';
 import { transaction, type Db, type Pool } from './db';
-import { accrueWear, arsenal, onGameComplete } from './career';
+import { accrueWear, arsenal, contractAllows, onGameComplete } from './career';
 import { onDuelGameComplete } from './duels';
 import { onTournamentGameComplete } from './tournaments';
 import type { addRollSchema, createGameSchema, listGamesSchema, preferencesSchema } from './schemas';
@@ -292,6 +292,8 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
             (eq.soak ?? 0) <= b.soak + 1e-9,
         );
         if (!owns) throw new HttpError(422, 'Throw refused: that ball (with that layout and surface) is not in your arsenal');
+        const contract = await contractAllows(c, ownerId, input.throw.ballId);
+        if (contract) throw new HttpError(422, `Throw refused: ${contract}`);
       }
       record =
         replayed && replayed.forBalls === rolls.length

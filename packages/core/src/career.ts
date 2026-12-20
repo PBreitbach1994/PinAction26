@@ -2,6 +2,7 @@ import { addRoll, isGameComplete, newGame, pinsForNextBall, totalScore, type Pla
 import { getStyle, physicalGame, type BowlerStyle, type Release } from './bowler';
 import { hashSeed, seededRandom } from './random';
 import type { ActiveContract, ContractRecord } from './contracts';
+import type { SeasonRecord, SeasonState } from './tours';
 
 /**
  * Career mode: a bowler who improves with play. Progress comes from two
@@ -49,6 +50,23 @@ export interface CareerState {
   contract?: ActiveContract | null;
   /** Past contracts, newest first. */
   contractHistory?: ContractRecord[];
+  // --- Tours and seasons (see tours.ts); filled in by normaliseCareer.
+  /** Seeds the season fields and rivals. */
+  careerSeed?: number;
+  age?: number;
+  /** The age was chosen (careers from before ages can set it once). */
+  ageSet?: boolean;
+  season?: SeasonState;
+  /** Seasons played on each tour (a first season counts for Rookie of the Year). */
+  tourSeasons?: Partial<Record<TourId, number>>;
+  /** Titles won on each tour. */
+  titles?: Partial<Record<TourId, number>>;
+  majors?: number;
+  /** Earned a national tour card (top 3 regional, or the Regional Players Invitational). */
+  nationalCard?: boolean;
+  seasonHistory?: SeasonRecord[];
+  /** Sponsor's staff credit: spends on their balls in the pro shop. */
+  staffCredit?: number;
 }
 
 export function newCareer(styleId: string, hand: 'right' | 'left'): CareerState {
@@ -245,6 +263,15 @@ export function simulateGame(average: number, rand: () => number): PlayerGame {
   return g;
 }
 
+/** An event's field: `count` of the tour's bowlers, chosen by the event's seed. */
+export function drawField(rivals: Opponent[], count: number, seed: number): Opponent[] {
+  const rand = seededRandom(hashSeed(`field:${seed}`));
+  const pool = [...rivals];
+  const out: Opponent[] = [];
+  while (out.length < count && pool.length) out.push(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
+  return out;
+}
+
 export function makeOpponents(seed: number, count: number, avgRange: [number, number]): Opponent[] {
   const rand = seededRandom(seed);
   const used = new Set<string>();
@@ -259,14 +286,27 @@ export function makeOpponents(seed: number, count: number, avgRange: [number, nu
 }
 
 // ---------------------------------------------------------------------------
-// Events
+// Events: the season calendar, on four tours (see tours.ts).
 // ---------------------------------------------------------------------------
+
+export type TourId = 'amateur' | 'regional' | 'national' | 'senior';
+
+/** How a stepladder final is shown, for sponsors' incentives (biggest first). */
+export type Broadcast = 'network' | 'affiliate' | 'livestream';
 
 export interface EventDef {
   id: string;
+  /** Difficulty 0 (league night) to 5 (the biggest stages). */
   tier: number;
+  tour: TourId;
+  /** The week of the season it is held (league night: every week). */
+  week: number | 'weekly';
   name: string;
   description: string;
+  /** Where (shown on the schedule). */
+  place?: string;
+  /** Regional tour: which region. */
+  region?: string;
   patternId: string;
   games: number;
   entryFee: number;
@@ -276,29 +316,113 @@ export interface EventDef {
   opponentAverage: [number, number];
   /** Bowler level needed to enter. */
   minLevel: number;
-  /** A major: after qualifying, the top five bowl a stepladder final for the places. */
+  /** After qualifying, the top five bowl a stepladder final for the places. */
   stepladder?: boolean;
+  /** A major championship. */
+  major?: boolean;
+  /** Stepladder finals on TV or streamed (sponsors pay incentives for these). */
+  broadcast?: Broadcast;
+  /** Counts for the tour's season points (Player of the Year). */
+  points?: boolean;
+  /** Only for bowlers who qualified (see tours.ts qualifies). */
+  invitational?: 'regional-finale' | 'champions';
 }
 
 export const TIERS = ['Local League', 'City Open', 'State Championship', 'Regional Tour', 'National Tour', 'PinAction Pro Tour'];
 
+const AM: [number, number] = [120, 175];
+const REG: [number, number] = [190, 226];
+const NAT: [number, number] = [205, 238];
+const SEN: [number, number] = [190, 226];
+
+const regional = (id: string, week: number, region: string, place: string, patternId: string): EventDef => ({
+  id,
+  tier: 3,
+  tour: 'regional',
+  week,
+  name: `${region} Regional`,
+  description: `A regional tour stop in ${place}: three games, top of the field takes the title.`,
+  place,
+  region,
+  patternId,
+  games: 3,
+  entryFee: 150,
+  prizes: [2000, 1100, 700, 450, 300, 200],
+  field: 31,
+  opponentAverage: REG,
+  minLevel: 6,
+  points: true,
+});
+
+const nationalStop = (
+  id: string,
+  week: number,
+  name: string,
+  place: string,
+  patternId: string,
+  broadcast: Broadcast = 'affiliate',
+): EventDef => ({
+  id,
+  tier: 4,
+  tour: 'national',
+  week,
+  name,
+  description: `A national tour stop in ${place}: qualifying, then a TV stepladder final for the top five.`,
+  place,
+  patternId,
+  games: 5,
+  entryFee: 700,
+  prizes: [15000, 9000, 6000, 4500, 3500, 2500, 2000, 1500],
+  field: 63,
+  opponentAverage: NAT,
+  minLevel: 14,
+  stepladder: true,
+  broadcast,
+  points: true,
+});
+
+const seniorStop = (id: string, week: number, name: string, place: string, patternId: string): EventDef => ({
+  id,
+  tier: 3,
+  tour: 'senior',
+  week,
+  name,
+  description: `A senior tour stop in ${place} (50 and over): qualifying, then a streamed stepladder final.`,
+  place,
+  patternId,
+  games: 4,
+  entryFee: 250,
+  prizes: [5000, 3000, 2000, 1500, 1000, 700],
+  field: 47,
+  opponentAverage: SEN,
+  minLevel: 6,
+  stepladder: true,
+  broadcast: 'livestream',
+  points: true,
+});
+
 export const EVENTS: EventDef[] = [
+  // --- Amateur tour: league night every week, and the local and state events.
   {
     id: 'league-night',
     tier: 0,
+    tour: 'amateur',
+    week: 'weekly',
     name: 'Tuesday League Night',
-    description: 'Three games on the house shot with the local league.',
+    description: 'Three games on the house shot with the local league, every week.',
     patternId: 'house-40',
     games: 3,
     entryFee: 0,
     prizes: [120, 70, 40],
     field: 7,
-    opponentAverage: [120, 175],
+    opponentAverage: AM,
     minLevel: 1,
   },
   {
     id: 'moonlight-doubles',
     tier: 0,
+    tour: 'amateur',
+    week: 2,
     name: 'Moonlight Bowl',
     description: 'A one-game sprint under the black lights.',
     patternId: 'house-40',
@@ -312,6 +436,8 @@ export const EVENTS: EventDef[] = [
   {
     id: 'city-open',
     tier: 1,
+    tour: 'amateur',
+    week: 4,
     name: 'City Open',
     description: 'The best bowlers in town, three games on a fresh house shot.',
     patternId: 'house-40',
@@ -325,6 +451,8 @@ export const EVENTS: EventDef[] = [
   {
     id: 'city-shootout',
     tier: 1,
+    tour: 'amateur',
+    week: 7,
     name: 'City Short-Oil Shootout',
     description: 'A short pattern that punishes too much hook.',
     patternId: 'short-33',
@@ -338,8 +466,10 @@ export const EVENTS: EventDef[] = [
   {
     id: 'state-champs',
     tier: 2,
+    tour: 'amateur',
+    week: 10,
     name: 'State Championships',
-    description: 'Medium sport oil. Every frame counts.',
+    description: 'Medium sport oil. Every frame counts, and the top five bowl a stepladder final.',
     patternId: 'medium-38',
     games: 4,
     entryFee: 120,
@@ -350,46 +480,122 @@ export const EVENTS: EventDef[] = [
     stepladder: true,
   },
   {
-    id: 'regional-long',
-    tier: 3,
-    name: 'Regional Long Oil Classic',
-    description: 'Forty-five feet of oil: bring your strongest ball.',
-    patternId: 'long-45',
+    id: 'amateur-nationals',
+    tier: 2,
+    tour: 'amateur',
+    week: 13,
+    name: 'National Amateur Championships',
+    description: "The country's best amateurs on a sport pattern; a streamed stepladder final.",
+    patternId: 'kegel-abbey-road',
     games: 4,
-    entryFee: 250,
-    prizes: [3200, 1800, 1000, 500, 250],
-    field: 31,
-    opponentAverage: [190, 225],
-    minLevel: 11,
-    stepladder: true,
-  },
-  {
-    id: 'national-masters',
-    tier: 4,
-    name: 'National Masters',
-    description: "Six games across sport patterns against the country's best.",
-    patternId: 'medium-38',
-    games: 6,
-    entryFee: 600,
-    prizes: [9000, 5000, 3000, 1500, 800, 400],
+    entryFee: 150,
+    prizes: [2500, 1400, 800, 500, 300],
     field: 47,
-    opponentAverage: [200, 232],
-    minLevel: 16,
+    opponentAverage: [185, 220],
+    minLevel: 5,
     stepladder: true,
+    broadcast: 'livestream',
   },
+
+  // --- Regional tour: stops around the country, then the Players Invitational for the best of the season.
+  regional('reg-midwest-lockport', 2, 'Midwest', 'Lockport, IL', 'medium-38'),
+  regional('reg-west-ventura', 4, 'West', 'Ventura, CA', 'house-40'),
+  regional('reg-central-bluffton', 5, 'Central', 'Bluffton, IN', 'medium-38'),
+  regional('reg-east-bethlehem', 7, 'East', 'Bethlehem, PA', 'short-33'),
+  { ...regional('regional-long', 8, 'South', 'Raleigh, NC', 'long-45'), name: 'South Regional Long Oil Classic' },
+  regional('reg-southwest-lubbock', 10, 'Southwest', 'Lubbock, TX', 'pba-viper'),
+  regional('reg-northwest-lakewood', 11, 'Northwest', 'Lakewood, WA', 'medium-38'),
+  regional('reg-west-vegas', 12, 'West', 'Las Vegas, NV', 'pba-wolf'),
+  regional('reg-midwest-stcharles', 14, 'Midwest', 'St. Charles, MO', 'house-40'),
   {
-    id: 'pro-tour-final',
+    id: 'regional-invitational',
+    tier: 3,
+    tour: 'regional',
+    week: 16,
+    name: 'Regional Players Invitational',
+    description: "The season's best regional bowlers (a regional title, or the top 16 in points) in Reno; a streamed stepladder final.",
+    place: 'Reno, NV',
+    patternId: 'pba-bear',
+    games: 5,
+    entryFee: 200,
+    prizes: [6000, 3500, 2200, 1500, 1000, 600],
+    field: 39,
+    opponentAverage: [200, 230],
+    minLevel: 6,
+    stepladder: true,
+    broadcast: 'livestream',
+    points: true,
+    invitational: 'regional-finale',
+  },
+
+  // --- National tour: stops, the World Series patterns and the majors, every one with a TV stepladder final.
+  {
+    ...nationalStop('nat-players-championship', 1, 'Players Championship', 'Arlington, TX', 'pba-earl-anthony', 'network'),
+    major: true,
+    games: 6,
+    entryFee: 1000,
+    prizes: [40000, 20000, 12000, 8000, 6000, 4000, 3000, 2500],
+    field: 79,
+  },
+  nationalStop('nat-missouri-classic', 3, 'Missouri Classic', 'St. Peters, MO', 'medium-38'),
+  {
+    ...nationalStop('nat-national-open', 4, 'National Open', 'Indianapolis, IN', 'long-45', 'network'),
+    major: true,
+    games: 6,
+    entryFee: 1000,
+    prizes: [50000, 25000, 15000, 10000, 7000, 5000, 3500, 2500],
+    field: 79,
+  },
+  nationalStop('nat-illinois-classic', 5, 'Illinois Classic', 'Decatur, IL', 'pba-dragon'),
+  {
+    ...nationalStop('national-masters', 6, 'Masters', 'Allen Park, MI', 'medium-38', 'network'),
+    major: true,
+    games: 6,
+    entryFee: 1000,
+    prizes: [40000, 20000, 12000, 8000, 6000, 4000, 3000, 2500],
+    field: 79,
+  },
+  nationalStop('nat-ohio-classic', 7, 'Ohio Classic', 'Columbus, OH', 'pba-wolf'),
+  nationalStop('nat-new-york-classic', 8, 'New York Classic', 'Rochester, NY', 'pba-bear'),
+  {
+    ...nationalStop('nat-tournament-of-champions', 9, 'Tournament of Champions', 'Fairlawn, OH', 'pba-viper', 'network'),
+    description: 'Only national title winners (or the top 8 in this season\u2019s points) get in. A major with a TV stepladder final.',
+    major: true,
+    games: 6,
+    entryFee: 1000,
+    prizes: [60000, 30000, 18000, 12000, 8000, 5000],
+    field: 39,
+    invitational: 'champions',
+  },
+  nationalStop('nat-ws-cheetah', 10, 'World Series: Cheetah', 'Brooklyn Park, MN', 'pba-cheetah', 'livestream'),
+  nationalStop('nat-ws-chameleon', 11, 'World Series: Chameleon', 'Brooklyn Park, MN', 'pba-chameleon', 'livestream'),
+  nationalStop('nat-ws-scorpion', 12, 'World Series: Scorpion', 'Allen Park, MI', 'pba-scorpion', 'livestream'),
+  nationalStop('nat-ws-shark', 13, 'World Series: Shark', 'Allen Park, MI', 'pba-shark', 'livestream'),
+  {
+    ...nationalStop('pro-tour-final', 14, 'World Championship', 'Allen Park, MI', 'short-33', 'network'),
+    description: 'The last major of the season: the biggest stage, eight games of qualifying and a TV stepladder final.',
+    major: true,
     tier: 5,
-    name: 'PinAction Pro Tour Final',
-    description: 'The biggest stage. Eight games on a short sport pattern.',
-    patternId: 'short-33',
     games: 8,
     entryFee: 1500,
-    prizes: [30000, 15000, 8000, 4000, 2000, 1000],
-    field: 63,
-    opponentAverage: [210, 240],
-    minLevel: 22,
-    stepladder: true,
+    prizes: [60000, 30000, 18000, 12000, 8000, 5000, 3000, 2000],
+    field: 79,
+  },
+  nationalStop('nat-keystone-open', 15, 'Keystone Open', 'Sinking Spring, PA', 'pba-chameleon'),
+
+  // --- Senior tour (50 and over).
+  seniorStop('sen-gateway', 3, 'Senior Gateway Classic', 'Belleville, IL', 'house-40'),
+  seniorStop('sen-lakeside', 6, 'Senior Lakeside Open', 'Lakeland, FL', 'medium-38'),
+  seniorStop('sen-mountain', 9, 'Senior Mountain Classic', 'Henderson, NV', 'pba-bear'),
+  seniorStop('sen-river', 12, 'Senior River City Open', 'Davenport, IA', 'pba-wolf'),
+  {
+    ...seniorStop('sen-championship', 15, 'Senior Championship', 'Columbus, OH', 'long-45'),
+    description: 'The senior major: five games of qualifying, then a TV stepladder final.',
+    major: true,
+    games: 5,
+    entryFee: 400,
+    prizes: [15000, 8000, 5000, 3500, 2500, 1500],
+    broadcast: 'affiliate',
   },
 ];
 
@@ -412,8 +618,9 @@ export interface Standing {
 }
 
 /** Each opponent's game scores for an event entry. Deterministic from the entry's seed. */
-export function opponentScores(ev: EventDef, seed: number): { opponent: Opponent; games: number[] }[] {
-  const opponents = makeOpponents(seed, ev.field, ev.opponentAverage);
+export function opponentScores(ev: EventDef, seed: number, rivals?: Opponent[]): { opponent: Opponent; games: number[] }[] {
+  // A tour event draws its field from the tour's bowlers this season (the same names week after week).
+  const opponents = rivals ? drawField(rivals, ev.field, seed) : makeOpponents(seed, ev.field, ev.opponentAverage);
   return opponents.map((opponent, i) => {
     const rand = seededRandom(hashSeed(`${seed}:${i}`));
     return { opponent, games: Array.from({ length: ev.games }, () => totalScore(simulateGame(opponent.average, rand))) };
@@ -424,9 +631,9 @@ export function opponentScores(ev: EventDef, seed: number): { opponent: Opponent
  * Standings after the player has bowled `playerGames` (possibly not all of
  * them yet): opponents are shown through the same number of games.
  */
-export function standings(ev: EventDef, seed: number, playerName: string, playerGames: number[]): Standing[] {
+export function standings(ev: EventDef, seed: number, playerName: string, playerGames: number[], rivals?: Opponent[]): Standing[] {
   const n = playerGames.length;
-  const rows: Standing[] = opponentScores(ev, seed).map(({ opponent, games }) => {
+  const rows: Standing[] = opponentScores(ev, seed, rivals).map(({ opponent, games }) => {
     const shown = games.slice(0, n);
     return { name: opponent.name, isPlayer: false, games: shown, total: shown.reduce((a, b) => a + b, 0) };
   });
@@ -491,10 +698,16 @@ export interface Ladder {
  * Returns null if the player didn't make the top five (or the event isn't a
  * major).
  */
-export function stepladderFinal(ev: EventDef, seed: number, qualifying: number[], ladderGames: number[]): Ladder | null {
+export function stepladderFinal(
+  ev: EventDef,
+  seed: number,
+  qualifying: number[],
+  ladderGames: number[],
+  rivals?: Opponent[],
+): Ladder | null {
   if (!ev.stepladder || qualifying.length !== ev.games) return null;
-  const table = standings(ev, seed, 'You', qualifying);
-  const averages = new Map(opponentScores(ev, seed).map(({ opponent }) => [opponent.name, opponent.average]));
+  const table = standings(ev, seed, 'You', qualifying, rivals);
+  const averages = new Map(opponentScores(ev, seed, rivals).map(({ opponent }) => [opponent.name, opponent.average]));
   const top = table.slice(0, LADDER_SIZE);
   const playerSeed = top.findIndex((r) => r.isPlayer) + 1;
   if (!playerSeed) return null;
@@ -550,9 +763,9 @@ export function stepladderFinal(ev: EventDef, seed: number, qualifying: number[]
 }
 
 /** How many games the player can still bowl in this entry (qualifying, then any ladder matches). */
-export function gamesStillToBowl(ev: EventDef, seed: number, games: number[]): number {
+export function gamesStillToBowl(ev: EventDef, seed: number, games: number[], rivals?: Opponent[]): number {
   if (games.length < ev.games) return ev.games - games.length;
-  const ladder = stepladderFinal(ev, seed, games.slice(0, ev.games), games.slice(ev.games));
+  const ladder = stepladderFinal(ev, seed, games.slice(0, ev.games), games.slice(ev.games), rivals);
   return ladder?.playerToBowl ? 1 : 0;
 }
 
@@ -561,10 +774,10 @@ export function gamesStillToBowl(ev: EventDef, seed: number, games: number[]): n
  * the qualifying games, and in a major, their stepladder matches (if they
  * made the top five).
  */
-export function eventOutcome(ev: EventDef, seed: number, playerGames: number[]): EventOutcome {
+export function eventOutcome(ev: EventDef, seed: number, playerGames: number[], rivals?: Opponent[]): EventOutcome {
   if (playerGames.length < ev.games) throw new Error(`The event has ${ev.games} games`);
-  const table = standings(ev, seed, 'You', playerGames.slice(0, ev.games));
-  const ladder = stepladderFinal(ev, seed, playerGames.slice(0, ev.games), playerGames.slice(ev.games));
+  const table = standings(ev, seed, 'You', playerGames.slice(0, ev.games), rivals);
+  const ladder = stepladderFinal(ev, seed, playerGames.slice(0, ev.games), playerGames.slice(ev.games), rivals);
   if (ladder?.playerToBowl) throw new Error('The stepladder match is still to bowl');
   if (!ladder && playerGames.length !== ev.games) throw new Error(`The event has ${ev.games} games`);
   const place = ladder?.playerPlace ?? table.findIndex((r) => r.isPlayer) + 1;

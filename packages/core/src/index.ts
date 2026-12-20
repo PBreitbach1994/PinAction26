@@ -29,3 +29,4 @@ export * from './spare';
 export * from './testDrive';
 export * from './look';
 export * from './contracts';
+export * from './tours';

@@ -97,8 +97,11 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
         {
           isMe: true,
           bowler: career.bowler,
-          bag: career.arsenal.map((b) => ({ ballId: b.ballId, layout: b.layout, grit: b.wornGrit, soak: b.soak })),
-          ballId: career.arsenal[0]?.ballId,
+          // Under contract, only the company's balls can be thrown in events.
+          bag: career.arsenal
+            .filter((b) => b.allowed !== false)
+            .map((b) => ({ ballId: b.ballId, layout: b.layout, grit: b.wornGrit, soak: b.soak })),
+          ballId: career.arsenal.find((b) => b.allowed !== false)?.ballId,
         },
       ],
       // Each event game is on its own lane (set by the server).

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { BALLS, getEvent, SPONSORS, STARTING_MONEY, xpForLevel, type ShotRecord } from '@pinaction/core';
+import { BALLS, COMPANIES, getEvent, SPONSORS, STARTING_MONEY, xpForLevel, type ShotRecord } from '@pinaction/core';
 import { createTestApp } from './helpers';
 
 let t: Awaited<ReturnType<typeof createTestApp>>;
@@ -37,7 +37,12 @@ describe('career', () => {
     expect(c.state).toMatchObject({ level: 1, money: 150, styleId: 'cranker', hand: 'left' });
     expect(c.arsenal.map((b: { ballId: string }) => b.ballId)).toEqual(['house-plastic', 'hybrid-benchmark']);
     expect(c.events.find((e: { id: string }) => e.id === 'league-night').blockedBy).toBeNull();
-    expect(c.events.find((e: { id: string }) => e.id === 'pro-tour-final').blockedBy).toMatch(/level/);
+    expect(c.events.find((e: { id: string }) => e.id === 'pro-tour-final').blockedBy).toMatch(/week 14/);
+    // Season 1, week 1, aged 30 (by default); the Regional Tour opens at level 6.
+    expect(c.state.season).toMatchObject({ number: 1, week: 1 });
+    expect(c.state.age).toBe(30);
+    expect(c.tours.find((x: { id: string }) => x.id === 'regional').blockedBy).toMatch(/level 6/);
+    expect(c.tours.find((x: { id: string }) => x.id === 'amateur').blockedBy).toBeNull();
     expect((await api('POST', '/api/career', { styleId: 'cranker', hand: 'left' })).statusCode).toBe(409);
   });
 
@@ -126,9 +131,10 @@ describe('career', () => {
   it('a major: after qualifying, the top five bowl a stepladder; the ladder decides the place and the prize', async () => {
     const user = 'major@example.com';
     expect((await api('POST', '/api/career', { styleId: 'tweener', hand: 'right' }, user)).statusCode).toBe(201);
-    // Jump ahead: level 7 with money for the entry.
+    // Jump ahead: level 7 with money for the entry, in week 10 (the State Championships).
     await t.pool.query(
-      `update careers set state = jsonb_set(jsonb_set(state, '{level}', '7'), '{money}', '5000') where user_id = (select id from users where email = $1)`,
+      `update careers set state = jsonb_set(jsonb_set(jsonb_set(state, '{level}', '7'), '{money}', '5000'), '{season,week}', '10')
+        where user_id = (select id from users where email = $1)`,
       [user],
     );
     const ev = getEvent('state-champs')!;
@@ -153,9 +159,19 @@ describe('career', () => {
     expect(c.entry).toBeNull();
     expect(c.recent[0]).toMatchObject({ eventId: ev.id, place: 1, prize: ev.prizes[0] });
     expect((await api('POST', '/api/career/entry/game', undefined, user)).statusCode).toBe(404);
+    // Finishing the event moves the season on a week.
+    expect(c.state.season.week).toBe(11);
+    // Skipping a week (no event), and setting the age once.
+    c = (await api('POST', '/api/career/week', {}, user)).json().career;
+    expect(c.state.season.week).toBe(12);
+    expect(
+      (await api('POST', '/api/career/age', { age: 51 }, user)).json().career.tours.find((x: { id: string }) => x.id === 'senior')
+        .blockedBy,
+    ).toBeNull();
+    expect((await api('POST', '/api/career/age', { age: 40 }, user)).statusCode).toBe(422);
   });
 
-  it('contracts: offers once noticed, signing pays, the sponsor discounts their balls, and an event without their ball is a strike', async () => {
+  it('contracts: a company and level, staff credit and price, and exclusivity on every throw', async () => {
     const user = 'sponsored@example.com';
     expect((await api('POST', '/api/career', { styleId: 'tweener', hand: 'right' }, user)).statusCode).toBe(201);
     expect((await career(user)).offers).toEqual([]); // not noticed yet
@@ -164,31 +180,62 @@ describe('career', () => {
       [user],
     );
     let c = await career(user);
-    expect(c.offers.length).toBeGreaterThanOrEqual(2);
-    const offer = c.offers[0];
+    expect(c.offers.map((o: { companyId: string }) => o.companyId)).toEqual(COMPANIES.map((x) => x.id));
+    const offer = c.offers.find((o: { companyId: string }) => o.companyId === 'spi');
+    expect(offer.level).toBe('advisory');
     expect((await api('POST', '/api/career/contract', { offerId: 'nope' }, user)).statusCode).toBe(409);
     const signed = await api('POST', '/api/career/contract', { offerId: offer.id }, user);
     expect(signed.statusCode, signed.body).toBe(200);
     c = signed.json().career;
-    expect(c.state.contract).toMatchObject({ sponsorId: offer.sponsorId, eventsDone: 0 });
-    expect(c.state.money).toBe(STARTING_MONEY + offer.signingBonus);
+    expect(c.state.contract).toMatchObject({ companyId: 'spi', sponsorId: offer.sponsorId, level: 'advisory' });
+    expect(c.state.staffCredit).toBe(Math.round(offer.budget / 2));
+    expect(c.state.money).toBe(STARTING_MONEY);
     expect(c.offers).toEqual([]);
+    // The starter balls aren't theirs: they can't be thrown in events now.
+    expect(c.arsenal.every((b: { allowed: boolean }) => !b.allowed)).toBe(true);
+    expect(c.arsenalRule).toMatch(/carry at least one/);
 
-    // Their ball costs less.
+    // Their primary brand's ball: staff price, paid with staff credit first.
     const brand = SPONSORS.find((x) => x.id === offer.sponsorId)!.brand;
-    const ball = BALLS.find((b) => b.brand === brand && (b.price ?? 0) > 0 && (b.price ?? 0) <= c.state.money)!;
-    const before = c.state.money;
+    const ball = BALLS.find((b) => b.brand === brand && b.coverstock !== 'plastic' && (b.price ?? 0) > 0)!;
+    const price = Math.round(ball.price! * (1 - offer.discountPct / 100));
+    const credit = Math.min(c.state.staffCredit, price);
     const bought = await api('POST', '/api/career/balls', { ballId: ball.id, layout: { pinToPapIn: 4.5, drillAngleDeg: 45 } }, user);
     expect(bought.statusCode, bought.body).toBe(200);
-    expect(bought.json().career.state.money).toBe(before - Math.round(ball.price! * (1 - offer.discountPct / 100)));
+    c = bought.json().career;
+    expect(c.state.staffCredit).toBe(Math.round(offer.budget / 2) - credit);
+    expect(c.state.money).toBe(STARTING_MONEY - (price - credit));
+    expect(c.arsenalRule).toBeNull();
 
-    // An event bowled with no throws of their ball: unpaid, a strike.
-    const ev = getEvent('league-night')!;
-    expect((await api('POST', '/api/career/entry', { eventId: ev.id }, user)).statusCode).toBe(201);
-    for (let g = 0; g < ev.games; g++)
-      await bowlGame((await api('POST', '/api/career/entry/game', undefined, user)).json().id, ninetyGame, user);
-    c = await career(user);
-    expect(c.state.contract).toMatchObject({ eventsDone: 1, strikes: 1, earned: offer.signingBonus });
+    // An event: the game starts with their ball, and another company's ball can't be thrown.
+    expect((await api('POST', '/api/career/entry', { eventId: 'league-night' }, user)).statusCode).toBe(201);
+    const game = (await api('POST', '/api/career/entry/game', undefined, user)).json().id;
+    const g = (await api('GET', `/api/games/${game}`, undefined, user)).json().game;
+    expect(g.players[0].ballId).toBe(ball.id);
+    const benchmark = c.arsenal.find((b: { ballId: string }) => b.ballId === 'hybrid-benchmark');
+    const refused = await api(
+      'POST',
+      `/api/games/${game}/rolls`,
+      {
+        seq: 0,
+        record: STRIKE,
+        throw: {
+          hand: 'right',
+          ballId: 'hybrid-benchmark',
+          laydownBoard: 14,
+          targetBoard: 10,
+          speedMph: 17,
+          revRpm: 350,
+          axisRotationDeg: 45,
+          axisTiltDeg: 14,
+          launchErrorDeg: 0,
+          equipment: { layout: benchmark.layout, grit: benchmark.grit, soak: 0 },
+        },
+      },
+      user,
+    );
+    expect(refused.statusCode, refused.body).toBe(422);
+    expect(refused.json().error).toMatch(/contract allows only Storm Products/);
 
     const released = await api('POST', '/api/career/contract/release', {}, user);
     expect(released.json().career.state.contract).toBeNull();

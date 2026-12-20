@@ -2,7 +2,24 @@ import { randomInt } from 'node:crypto';
 import {
   addXp,
   applyEventOutcome,
-  canEnter,
+  canEnterNow,
+  advanceWeek,
+  arsenalRule,
+  ballAllowed,
+  contractMidSeason,
+  contractSeasonEnd,
+  eventRivals,
+  eventSeed,
+  getCompany,
+  normaliseCareer,
+  normaliseContract,
+  payFor,
+  pointsTable,
+  recordEventResult,
+  setAge,
+  tourAccess,
+  TOUR_ORDER,
+  type TourId,
   hashSeed,
   deoiled,
   soakAfterGame,
@@ -13,9 +30,7 @@ import {
   applyContractEvent,
   contractOffers,
   releaseContract,
-  shopPrice,
   signContract,
-  tierMinLevels,
   gamesStillToBowl,
   stepladderFinal,
   EVENTS,
@@ -27,6 +42,7 @@ import {
   xpForGame,
   type Attributes,
   type CareerState,
+  type EventDef,
   type GameStats,
   type Layout,
   type Release,
@@ -60,11 +76,36 @@ export interface OwnedBall {
   soak: number;
 }
 
+function normalise(s: CareerState): CareerState {
+  return normaliseContract(normaliseCareer(s, () => randomInt(1, 2 ** 31 - 1)));
+}
+
 async function loadState(db: Db, userId: string, lock = false): Promise<CareerState | null> {
   const { rows } = await db.query<{ state: CareerState }>(`select state from careers where user_id = $1 ${lock ? 'for update' : ''}`, [
     userId,
   ]);
-  return rows[0]?.state ?? null;
+  const s = rows[0]?.state;
+  if (!s) return null;
+  const n = normalise(s);
+  if (n === s) return s;
+  // A career from before seasons (or an old contract): bring it up to date once. Only the first
+  // update wins, so two requests at once agree on the career's seed.
+  await db.query(`update careers set state = $2 where user_id = $1 and state = $3::jsonb`, [userId, JSON.stringify(n), JSON.stringify(s)]);
+  const again = await db.query<{ state: CareerState }>(`select state from careers where user_id = $1`, [userId]);
+  return again.rows[0].state;
+}
+
+/** The rival field for an entry (only entries made under seasons use the tour's rivals). */
+function rivalsFor(state: CareerState, ev: EventDef, seed: number) {
+  return seed === eventSeed(state, ev) ? eventRivals(state, ev) : undefined;
+}
+
+/** Moves to the next week, settling the season (and the contract's season) after the last one. */
+function nextWeek(state: CareerState): CareerState {
+  const r = advanceWeek(state);
+  let s = r.state;
+  if (r.seasonEnd) s = contractSeasonEnd(s, r.seasonEnd.awards, r.seasonEnd.record.season);
+  return contractMidSeason(s);
 }
 
 async function requireState(db: Db, userId: string, lock = false): Promise<CareerState> {
@@ -109,7 +150,7 @@ interface EntryRow {
 }
 
 /** The active entry with standings so far, and its games. */
-async function activeEntry(db: Db, userId: string, playerName: string) {
+async function activeEntry(db: Db, userId: string, playerName: string, state: CareerState) {
   const { rows } = await db.query<EntryRow>(
     `select id, event_id, seed, status, place, prize, xp from career_entries where user_id = $1 and status = 'active'`,
     [userId],
@@ -126,16 +167,17 @@ async function activeEntry(db: Db, userId: string, playerName: string) {
   ).rows;
   const scores = games.filter((g) => g.status === 'complete').map((g) => g.score!);
   const seed = Number(e.seed);
+  const rivals = rivalsFor(state, ev, seed);
   const qualifying = scores.slice(0, ev.games);
-  const ladder = stepladderFinal(ev, seed, qualifying, scores.slice(ev.games));
+  const ladder = stepladderFinal(ev, seed, qualifying, scores.slice(ev.games), rivals);
   return {
     id: e.id,
     eventId: e.event_id,
     gamesBowled: scores.length,
     gameInProgress: games.find((g) => g.status === 'in_progress')?.id ?? null,
     /** Qualifying standings (in a major, the top five go on to the stepladder). */
-    standings: standings(ev, seed, playerName, qualifying),
-    stillToBowl: gamesStillToBowl(ev, seed, scores),
+    standings: standings(ev, seed, playerName, qualifying, rivals),
+    stillToBowl: gamesStillToBowl(ev, seed, scores, rivals),
     ladder: ladder && {
       ...ladder,
       matches: ladder.matches.map((m) => ({
@@ -158,23 +200,43 @@ export async function getCareer(db: Db, userId: string, playerName: string) {
       [userId],
     )
   ).rows.map((r) => ({ eventId: r.event_id, place: r.place, prize: r.prize, xp: r.xp }));
+  const bag = await arsenal(db, userId);
+  // The points races: the top ten, and where you are if lower.
+  const points: Partial<
+    Record<TourId, { rank: number; name: string; isPlayer: boolean; points: number; events: number; titles: number }[]>
+  > = {};
+  for (const tour of ['regional', 'national', 'senior'] as TourId[]) {
+    if (tourAccess(state, tour) && !EVENTS.some((e) => e.tour === tour && state.season?.results[e.id])) continue;
+    const table = pointsTable(state, tour, playerName).map((r, i) => ({ rank: i + 1, ...r }));
+    const me = table.find((r) => r.isPlayer)!;
+    points[tour] = me.rank <= 10 ? table.slice(0, 10) : [...table.slice(0, 10), me];
+  }
   return {
     career: {
       state,
       bowler: careerBowler(state),
-      arsenal: await arsenal(db, userId),
-      entry: await activeEntry(db, userId, playerName),
-      events: EVENTS.map((ev) => ({ id: ev.id, blockedBy: canEnter(state, ev) })),
-      offers: contractOffers(state, tierMinLevels()),
+      arsenal: bag.map((b) => ({ ...b, allowed: ballAllowed(state.contract, b.ballId) })),
+      entry: await activeEntry(db, userId, playerName, state),
+      events: EVENTS.map((ev) => ({ id: ev.id, blockedBy: canEnterNow(state, ev) })),
+      tours: TOUR_ORDER.map((id) => ({ id, blockedBy: tourAccess(state, id) })),
+      points,
+      offers: contractOffers(state),
+      contractCompany: state.contract ? (getCompany(state.contract.companyId)?.name ?? null) : null,
+      arsenalRule: arsenalRule(
+        state.contract,
+        bag.map((b) => b.ballId),
+      ),
       recent,
     },
   };
 }
 
-export async function startCareer(pool: Pool, userId: string, styleId: string, hand: 'right' | 'left') {
+export async function startCareer(pool: Pool, userId: string, styleId: string, hand: 'right' | 'left', age?: number) {
   return transaction(pool, async (c) => {
     if (await loadState(c, userId)) throw new HttpError(409, 'You already have a career');
-    await c.query(`insert into careers (user_id, state) values ($1, $2)`, [userId, JSON.stringify(newCareer(styleId, hand))]);
+    let fresh = normalise(newCareer(styleId, hand));
+    if (age !== undefined) fresh = setAge(fresh, age);
+    await c.query(`insert into careers (user_id, state) values ($1, $2)`, [userId, JSON.stringify(fresh)]);
     for (const ballId of STARTER_BALLS) {
       await c.query(`insert into owned_balls (user_id, ball_id, layout, grit) values ($1, $2, $3, $4)`, [
         userId,
@@ -227,9 +289,12 @@ export async function buyBall(pool: Pool, userId: string, ballId: string, layout
   return transaction(pool, async (c) => {
     const owned = await arsenal(c, userId);
     if (owned.length >= MAX_ARSENAL) throw new HttpError(422, `Your bag holds ${MAX_ARSENAL} balls; sell one first`);
-    // A sponsor's balls are cheaper for their staff.
+    // A sponsor's balls are at staff price, paid with staff credit first.
     const s = await requireState(c, userId, true);
-    await charge(c, userId, shopPrice(s, ballId, priceOf(ballId)));
+    const { credit, cash } = payFor(s, ballId, priceOf(ballId));
+    if (s.money < cash)
+      throw new HttpError(422, `That costs $${cash}${credit ? ` after $${credit} staff credit` : ''}; you have $${s.money}`);
+    await saveState(c, userId, { ...s, money: s.money - cash, staffCredit: (s.staffCredit ?? 0) - credit });
     await c.query(`insert into owned_balls (user_id, ball_id, layout, grit) values ($1, $2, $3, $4)`, [
       userId,
       ballId,
@@ -328,14 +393,20 @@ export async function enterEvent(pool: Pool, userId: string, eventId: string) {
   if (!ev) throw new HttpError(400, 'Unknown event');
   return transaction(pool, async (c) => {
     const s = await requireState(c, userId, true);
-    const blocked = canEnter(s, ev);
+    const blocked = canEnterNow(s, ev);
     if (blocked) throw new HttpError(422, blocked);
+    const rule = arsenalRule(
+      s.contract,
+      (await arsenal(c, userId)).map((b) => b.ballId),
+    );
+    if (rule) throw new HttpError(422, rule);
     const active = await c.query(`select 1 from career_entries where user_id = $1 and status = 'active'`, [userId]);
     if (active.rowCount) throw new HttpError(409, 'Finish or withdraw from your current event first');
     await saveState(c, userId, { ...s, money: s.money - ev.entryFee });
+    // The event's seed for this season (the same field and scores the points race uses).
     const { rows } = await c.query<{ id: string }>(
       `insert into career_entries (user_id, event_id, seed) values ($1, $2, $3) returning id`,
-      [userId, ev.id, randomInt(1, 2 ** 31 - 1)],
+      [userId, ev.id, eventSeed(s, ev)],
     );
     return rows[0].id;
   });
@@ -375,8 +446,11 @@ export async function startEventGame(pool: Pool, userId: string, playerName: str
     if (games.some((g) => g.status === 'in_progress')) throw new HttpError(409, 'Finish the game in progress first');
     // Qualifying games, then (in a major, for the top five) one stepladder match at a time.
     const bowled = games.filter((g) => g.status === 'complete').map((g) => g.score!);
-    if (!gamesStillToBowl(ev, Number(entry.seed), bowled)) throw new HttpError(409, 'All games of this event are bowled');
-    const owned = await arsenal(c, userId);
+    const seed = Number(entry.seed);
+    if (!gamesStillToBowl(ev, seed, bowled, rivalsFor(s, ev, seed))) throw new HttpError(409, 'All games of this event are bowled');
+    // Start with the first ball the contract allows.
+    const owned = (await arsenal(c, userId)).filter((b) => ballAllowed(s.contract, b.ballId));
+    if (!owned.length) throw new HttpError(422, `Your contract: you need a ${getCompany(s.contract!.companyId)?.name} ball`);
     const { rows: g } = await c.query<{ id: string }>(
       `insert into games (owner_id, pattern_id, career_entry_id) values ($1, $2, $3) returning id`,
       [userId, ev.patternId, entry.id],
@@ -422,20 +496,16 @@ export async function onGameComplete(c: Db, gameId: string, ownerId: string, sta
       [entryId],
     )
   ).rows.map((r) => r.score);
-  if (entry.status === 'active' && scores.length >= ev.games && !gamesStillToBowl(ev, Number(entry.seed), scores)) {
-    const outcome = eventOutcome(ev, Number(entry.seed), scores);
+  const seed = Number(entry.seed);
+  const rivals = rivalsFor(s, ev, seed);
+  if (entry.status === 'active' && scores.length >= ev.games && !gamesStillToBowl(ev, seed, scores, rivals)) {
+    const outcome = eventOutcome(ev, seed, scores, rivals);
     s = addXp(applyEventOutcome(s, ev, outcome), outcome.xp).state;
-    if (s.contract) {
-      // The sponsor pays if their ball was thrown (every throw of the event's games counts).
-      const balls = (
-        await c.query<{ ball: string }>(
-          `select r.throw->>'ballId' as ball from rolls r join games g on g.id = r.game_id
-            where g.career_entry_id = $1 and g.status = 'complete' and r.throw is not null`,
-          [entryId],
-        )
-      ).rows.map((r) => r.ball);
-      s = applyContractEvent(s, ev, outcome, balls, scores).state;
-    }
+    // The season: the result counts for the points race; then on to next week.
+    s = recordEventResult(s, ev, seed, scores, outcome);
+    // The sponsor's incentives (the ball rule was kept throw by throw).
+    s = applyContractEvent(s, ev, outcome, scores.slice(0, ev.games), scores.slice(ev.games)).state;
+    s = nextWeek(s);
     await c.query(`update career_entries set status = 'finished', finished_at = now(), place = $2, prize = $3, xp = $4 where id = $1`, [
       entryId,
       outcome.place,
@@ -452,7 +522,7 @@ export async function signOffer(pool: Pool, userId: string, offerId: string) {
     const s = await requireState(c, userId, true);
     let next: CareerState;
     try {
-      next = signContract(s, offerId, tierMinLevels());
+      next = signContract(s, offerId);
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
     }
@@ -467,4 +537,33 @@ export async function endContract(pool: Pool, userId: string) {
     if (!s.contract) throw new HttpError(409, 'No contract to end');
     await saveState(c, userId, releaseContract(s));
   });
+}
+
+/** Skips the rest of this week (no event bowled, or after one). */
+export async function skipWeek(pool: Pool, userId: string) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    const active = await c.query(`select 1 from career_entries where user_id = $1 and status = 'active'`, [userId]);
+    if (active.rowCount) throw new HttpError(409, 'Finish or withdraw from your current event first');
+    await saveState(c, userId, nextWeek(s));
+  });
+}
+
+/** Sets the bowler's age once (careers from before ages). */
+export async function chooseAge(pool: Pool, userId: string, age: number) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    try {
+      await saveState(c, userId, setAge(s, age));
+    } catch (e) {
+      throw new HttpError(422, (e as Error).message);
+    }
+  });
+}
+
+/** May a career throw use this ball (the contract's brands only)? */
+export async function contractAllows(c: Db, userId: string, ballId: string): Promise<string | null> {
+  const s = await loadState(c, userId);
+  if (!s?.contract || ballAllowed(s.contract, ballId)) return null;
+  return `your contract allows only ${getCompany(s.contract.companyId)?.name} balls`;
 }

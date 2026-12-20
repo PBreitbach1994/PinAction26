@@ -47,7 +47,7 @@ test('career: start, enter league night, bowl the first ball of game 1', async (
   await page.getByRole('button', { name: /Career/ }).click();
   await page.getByRole('button', { name: 'Start career' }).click();
   await expect(page.locator('.money')).toHaveText('$150');
-  await page.getByRole('tab', { name: 'Events' }).click();
+  await page.getByRole('tab', { name: 'Season' }).click();
   await page.locator('.challenge-card', { hasText: 'Tuesday League Night' }).getByRole('button', { name: /Enter/ }).click();
   await expect(page.locator('.active-event')).toContainText('game 1 of 3');
   await page.getByRole('button', { name: 'Bowl game 1' }).click();
@@ -110,7 +110,7 @@ test('career with your own numbers: saved, thrown with, checked by the server; t
   await expect(page.getByText('Saved your numbers.')).toBeVisible();
   await expect(page.locator('.career')).toContainText('Now: 405 rpm, tilt 18°, rotation 60°');
 
-  await page.getByRole('tab', { name: 'Events' }).click();
+  await page.getByRole('tab', { name: 'Season' }).click();
   await page.locator('.challenge-card', { hasText: 'Tuesday League Night' }).getByRole('button', { name: /Enter/ }).click();
   await page.getByRole('button', { name: 'Bowl game 1' }).click();
   await expect(page.locator('.release')).toContainText('405 rpm · tilt 18° · rotation 60°');
@@ -162,8 +162,10 @@ test('career progress and a major: level progress, the career path, and a stepla
   await page.getByRole('button', { name: /Career/ }).click();
   await page.getByRole('button', { name: 'Start career' }).click();
   await expect(page.locator('.level-progress')).toContainText(/Level 1.*to level 2/);
-  await expect(page.locator('.career-path li.current')).toContainText('Local League');
-  await expect(page.locator('.career-path')).toContainText('Next: City Open at level 3');
+  // Tours: Amateur open; Regional opens at level 6; the season starts at week 1.
+  await expect(page.locator('.career-path li.open')).toHaveCount(1);
+  await expect(page.locator('.career-path')).toContainText('Reach level 6 for the Regional Tour');
+  await expect(page.locator('.career-head')).toContainText('Season 1 · week 1 of 16');
 
   // Jump ahead to level 7 (the database directly: playing there would take hours).
   const db = new pg.Client({
@@ -174,15 +176,18 @@ test('career progress and a major: level progress, the career path, and a stepla
   });
   await db.connect();
   await db.query(
-    `update careers set state = jsonb_set(jsonb_set(state, '{level}', '7'), '{money}', '5000') where user_id = (select id from users where email = $1)`,
+    `update careers set state = jsonb_set(jsonb_set(jsonb_set(state, '{level}', '7'), '{money}', '5000'), '{season,week}', '10')
+      where user_id = (select id from users where email = $1)`,
     [user],
   );
   await db.end();
   await page.getByRole('button', { name: 'Back' }).click();
   await page.getByRole('button', { name: /Career/ }).click();
-  await expect(page.locator('.career-path li.current')).toContainText('State Championship');
+  // Level 7: the Regional Tour is open now; it's week 10, the State Championships.
+  await expect(page.locator('.career-path li.open')).toHaveCount(2);
+  await expect(page.locator('.career-head')).toContainText('week 10 of 16');
 
-  await page.getByRole('tab', { name: 'Events' }).click();
+  await page.getByRole('tab', { name: 'Season' }).click();
   await page.locator('.challenge-card', { hasText: 'State Championships' }).getByRole('button', { name: /Enter/ }).click();
   await expect(page.locator('.active-event')).toContainText('qualifying game 1 of 4');
   // Four perfect qualifying games (saved through the API to keep the test quick).
@@ -227,10 +232,13 @@ test('career contracts: offers once noticed, sign one, wear their colours, and t
   await sign.click();
   await expect(page.getByText('Signed!')).toBeVisible();
   await expect(page.locator('.contract-card')).toContainText(`${brand}`);
-  await expect(page.locator('.contract-card')).toContainText('Event 1 of');
+  await expect(page.locator('.contract-card')).toContainText('Pro Shop / Advisory Staff');
+  await expect(page.locator('.career-head')).toContainText('staff credit');
   await page.getByRole('button', { name: 'Wear their colours' }).click();
 
   await page.getByRole('tab', { name: 'Bag & pro shop' }).click();
+  // Exclusive: the starter balls (not theirs) can't be thrown in events now.
+  await expect(page.locator('.owned-ball .badge.off')).toHaveCount(2);
   await page.getByRole('button', { name: 'Visit the pro shop' }).click();
   await page.getByLabel('Brand').selectOption(brand);
   await page.locator('.ball-card-head').first().click();

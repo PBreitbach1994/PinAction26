@@ -175,7 +175,8 @@ export const addMembersSchema = z
 export const memberParamsSchema = z.object({ email });
 export const setAdminSchema = z.object({ admin: z.boolean() }).strict();
 
-export const startCareerSchema = z.object({ styleId, hand }).strict();
+export const startCareerSchema = z.object({ styleId, hand, age: z.number().int().min(16).max(70).optional() }).strict();
+export const careerAgeSchema = z.object({ age: z.number().int().min(16).max(70) }).strict();
 export const spendSchema = z
   .object({
     accuracy: z.number().int().min(0).max(99).optional(),

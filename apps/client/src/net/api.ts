@@ -4,6 +4,8 @@ import type {
   Ladder,
   BowlerLook,
   ContractTerms,
+  PointsRow,
+  TourId,
   BowlerStyle,
   CareerState,
   Layout,
@@ -41,7 +43,8 @@ export interface OwnedBall {
 export interface Career {
   state: CareerState;
   bowler: BowlerStyle & { meterFallTime: number };
-  arsenal: OwnedBall[];
+  /** `allowed`: may be thrown in events under the contract. */
+  arsenal: (OwnedBall & { allowed?: boolean })[];
   entry: {
     id: string;
     eventId: string;
@@ -55,6 +58,13 @@ export interface Career {
   events: { id: string; blockedBy: string | null }[];
   /** Sponsorship offers on the table. */
   offers?: ContractTerms[];
+  /** Each tour: open, or why not. */
+  tours?: { id: TourId; blockedBy: string | null }[];
+  /** The season's points races (top ten and you). */
+  points?: Partial<Record<TourId, (PointsRow & { rank: number })[]>>;
+  contractCompany?: string | null;
+  /** Why your bag breaks your contract's arsenal rule, if it does. */
+  arsenalRule?: string | null;
   recent: { eventId: string; place: number | null; prize: number | null; xp: number | null }[];
 }
 export type { Attributes };
@@ -446,10 +456,12 @@ export const api = {
   cloudflareImport: () => request<{ added: number; cloudflare: CloudflareStatus }>('POST', '/api/admin/cloudflare/import'),
   // Career
   career: () => request<{ career: Career | null }>('GET', '/api/career').then((r) => r.career),
-  startCareer: (styleId: string, hand: 'right' | 'left') =>
-    request<{ career: Career }>('POST', '/api/career', { styleId, hand }).then((r) => r.career),
+  startCareer: (styleId: string, hand: 'right' | 'left', age?: number) =>
+    request<{ career: Career }>('POST', '/api/career', { styleId, hand, age }).then((r) => r.career),
   setCareerRelease: (release: Release | null) =>
     request<{ career: Career }>('PUT', '/api/career/release', { release }).then((r) => r.career),
+  skipWeek: () => request<{ career: Career }>('POST', '/api/career/week', {}).then((r) => r.career),
+  setAge: (age: number) => request<{ career: Career }>('POST', '/api/career/age', { age }).then((r) => r.career),
   signContract: (offerId: string) => request<{ career: Career }>('POST', '/api/career/contract', { offerId }).then((r) => r.career),
   releaseContract: () => request<{ career: Career }>('POST', '/api/career/contract/release', {}).then((r) => r.career),
   spendPoints: (points: Partial<Record<'accuracy' | 'power' | 'revs' | 'control', number>>) =>

@@ -11,9 +11,16 @@ import {
   getEvent,
   getOilPattern,
   invalidRelease,
-  TIERS,
   MAX_LEVEL,
-  BRAND_SHARE,
+  getCompany,
+  makesPlastic,
+  LEVEL_INFO,
+  STEPLADDER_INCENTIVES,
+  OTHER_INCENTIVES,
+  SEASON_WEEKS,
+  TOURS,
+  TOUR_ORDER,
+  type TourId,
   contractAverage,
   getSponsor,
   shopPrice,
@@ -69,7 +76,7 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
 
   if (career === undefined)
     return <div class="screen career">{message ? <p class="error">{message.text}</p> : <p class="muted">Loading…</p>}</div>;
-  if (career === null) return <StartCareer onStart={(style, hand) => act(() => api.startCareer(style, hand))} />;
+  if (career === null) return <StartCareer onStart={(style, hand, age) => act(() => api.startCareer(style, hand, age))} />;
 
   if (tab === 'shop' && buying)
     return (
@@ -139,16 +146,22 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
         <div>
           <h2>{a.user.displayName}</h2>
           <div class="muted">
-            Level {s.level} {BOWLER_STYLES.find((x) => x.id === s.styleId)?.name} · {s.hand}-handed · {currentTier(s.level)}
+            Level {s.level} {BOWLER_STYLES.find((x) => x.id === s.styleId)?.name} · {s.hand}-handed · age {s.age ?? 30}
+          </div>
+          <div class="muted small">
+            Season {s.season?.number ?? 1} · week {Math.min(s.season?.week ?? 1, SEASON_WEEKS)} of {SEASON_WEEKS}
           </div>
         </div>
-        <div class="money">${s.money}</div>
+        <div class="money">
+          ${s.money}
+          {!!s.staffCredit && <div class="muted small">+ ${s.staffCredit} staff credit</div>}
+        </div>
       </div>
       <LevelProgress state={s} />
       <div class="tabs" role="tablist">
         {(['overview', 'events', 'bag', 'contract'] as Tab[]).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} class={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {{ overview: 'Bowler', events: 'Events', bag: 'Bag & pro shop', contract: 'Sponsor', shop: '' }[t]}
+            {{ overview: 'Bowler', events: 'Season', bag: 'Bag & pro shop', contract: 'Sponsor', shop: '' }[t]}
           </button>
         ))}
       </div>
@@ -166,16 +179,21 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
         <Overview
           career={career}
           onSpend={(pts) => act(() => api.spendPoints(pts))}
+          onAge={(age) => act(() => api.setAge(age), `Age set to ${age}.`)}
           onRelease={(r) => act(() => api.setCareerRelease(r), r ? 'Saved your numbers.' : "Using the style's numbers again.")}
         />
       )}
       {tab === 'events' && (
-        <Events career={career} onEnter={(id) => act(() => api.enterEvent(id), 'Entered! Bowl your first game when you are ready.')} />
+        <Schedule
+          career={career}
+          onEnter={(id) => act(() => api.enterEvent(id), 'Entered! Bowl your first game when you are ready.')}
+          onSkip={() => act(() => api.skipWeek())}
+        />
       )}
       {tab === 'contract' && (
         <Contracts
           career={career}
-          onSign={(id) => act(() => api.signContract(id), 'Signed! Throw their ball in your events to get paid.')}
+          onSign={(id) => act(() => api.signContract(id), "Signed! In events you can only throw their company's balls now.")}
           onRelease={() =>
             window.confirm('End your contract? No more pay from this sponsor.') && act(() => api.releaseContract(), 'Contract ended.')
           }
@@ -196,15 +214,16 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
   );
 }
 
-function StartCareer({ onStart }: { onStart: (styleId: string, hand: 'right' | 'left') => void }) {
+function StartCareer({ onStart }: { onStart: (styleId: string, hand: 'right' | 'left', age: number) => void }) {
   const [style, setStyle] = useState('tweener');
   const [hand, setHand] = useState<'right' | 'left'>('right');
+  const [age, setAge] = useState(22);
   return (
     <div class="screen career">
       <h2>Start your career</h2>
       <p class="muted">
-        Begin on league night and work up to the PinAction Pro Tour. Games earn experience that makes your bowler better, and prize money
-        buys better equipment.
+        Season by season from league night to the National Tour (and, from 50, the Senior Tour). Games earn experience that makes your
+        bowler better; prize money and sponsors buy better equipment.
       </p>
       <label>
         Style
@@ -224,9 +243,21 @@ function StartCareer({ onStart }: { onStart: (styleId: string, hand: 'right' | '
           </button>
         ))}
       </div>
+      <label>
+        Starting age
+        <input
+          type="number"
+          min={16}
+          max={70}
+          value={age}
+          onInput={(e) => setAge(Number(e.currentTarget.value))}
+          aria-label="Starting age"
+        />
+      </label>
+      <p class="muted small">A year older every season. The Senior Tour opens at 50.</p>
       <div class="setup-actions">
         <button onClick={() => navigate('menu')}>Back</button>
-        <button class="primary big" onClick={() => onStart(style, hand)}>
+        <button class="primary big" onClick={() => onStart(style, hand, Math.max(16, Math.min(70, Math.round(age) || 22)))}>
           Start career
         </button>
       </div>
@@ -262,52 +293,53 @@ function LevelProgress({ state: s }: { state: CareerData['state'] }) {
   );
 }
 
-/** The level each tier opens at (its first event). */
-function tierUnlocks(): { tier: string; level: number }[] {
-  return TIERS.map((tier, t) => ({ tier, level: Math.min(...EVENTS.filter((e) => e.tier === t).map((e) => e.minLevel)) }));
-}
-
-/** The highest tier this level has opened. */
-function currentTier(level: number): string {
-  return [...tierUnlocks()].reverse().find((t) => level >= t.level)?.tier ?? TIERS[0];
-}
-
-/** The road from league night to the Pro Tour: done, current and locked tiers. */
+/** The four tours: open, locked (and what opens them), titles won on each. */
 function CareerPath({ career }: { career: CareerData }) {
   const s = career.state;
-  const tiers = tierUnlocks();
-  const next = tiers.find((t) => t.level > s.level);
-  const wins = (t: number) => career.recent.filter((r) => r.place === 1 && getEvent(r.eventId)?.tier === t).length;
+  const history = s.seasonHistory ?? [];
   return (
     <section class="career-path">
-      <h3>Career path</h3>
+      <h3>Tours</h3>
       <p class="muted small">
-        {next
-          ? `Next: ${next.tier} at level ${next.level} (${next.level - s.level} level${next.level - s.level === 1 ? '' : 's'} to go).`
-          : 'Every tier is open: the Pro Tour awaits.'}{' '}
-        {s.eventsPlayed} event{s.eventsPlayed === 1 ? '' : 's'} played, {s.eventsWon} won.
+        {s.eventsPlayed} event{s.eventsPlayed === 1 ? '' : 's'} played, {s.eventsWon} won · {s.majors ?? 0} major{s.majors === 1 ? '' : 's'}
+        {history.length ? ` · ${history.length} season${history.length === 1 ? '' : 's'} completed` : ''}
       </p>
       <ol class="path">
-        {tiers.map((t, i) => {
-          const open = s.level >= t.level;
-          const current = open && (i === tiers.length - 1 || s.level < tiers[i + 1].level);
-          const w = wins(i);
+        {TOUR_ORDER.map((id) => {
+          const blocked = career.tours?.find((t) => t.id === id)?.blockedBy ?? null;
+          const titles = s.titles?.[id] ?? 0;
           return (
-            <li key={t.tier} class={`${open ? 'open' : 'locked'}${current ? ' current' : ''}`}>
-              <span class="path-dot">{open ? (current ? '●' : '✓') : '🔒'}</span>
-              <span class="path-name">
-                {t.tier}
-                {current && <span class="badge">you are here</span>}
-              </span>
+            <li key={id} class={blocked ? 'locked' : 'open'}>
+              <span class="path-dot">{blocked ? '🔒' : '✓'}</span>
+              <span class="path-name">{TOURS[id].name}</span>
               <span class="muted small">
-                {open ? `from level ${t.level}` : `level ${t.level}`}
-                {w ? ` · ${w} recent win${w > 1 ? 's' : ''}` : ''}
-                {EVENTS.some((e) => e.tier === i && e.stepladder) ? ' · stepladder finals' : ''}
+                {blocked ?? TOURS[id].description}
+                {titles ? ` · ${titles} title${titles > 1 ? 's' : ''}` : ''}
               </span>
             </li>
           );
         })}
       </ol>
+      {history.length > 0 && (
+        <>
+          <h4>Past seasons</h4>
+          <ul class="game-list">
+            {history.slice(0, 5).map((h) => (
+              <li class="member" key={h.season}>
+                <span>
+                  <b>Season {h.season}</b> (age {h.age}) · {h.titles} title{h.titles === 1 ? '' : 's'} · ${h.earnings.toLocaleString()}
+                  {h.awards.length > 0 && <div class="small">🏆 {h.awards.join(' · ')}</div>}
+                </span>
+                <span class="muted small">
+                  {(Object.entries(h.ranks) as [TourId, { rank: number; of: number }][])
+                    .map(([t, r]) => `${TOURS[t].name}: ${ordinal(r.rank)}`)
+                    .join(' · ')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
@@ -315,10 +347,12 @@ function CareerPath({ career }: { career: CareerData }) {
 function Overview({
   career,
   onSpend,
+  onAge,
   onRelease,
 }: {
   career: CareerData;
   onSpend: (pts: Partial<Record<Attribute, number>>) => void;
+  onAge: (age: number) => void;
   onRelease: (r: Release | null) => void;
 }) {
   const s = career.state;
@@ -330,6 +364,7 @@ function Overview({
   const left = s.unspentPoints - planned;
   return (
     <section>
+      {!s.ageSet && <AgeSetter age={s.age ?? 30} onAge={onAge} />}
       <CareerPath career={career} />
       <h3>Attributes</h3>
       {s.unspentPoints > 0 && (
@@ -430,43 +465,139 @@ function Overview({
   );
 }
 
-function Events({ career, onEnter }: { career: CareerData; onEnter: (id: string) => void }) {
+/** This week's events, what's coming up, the points races. */
+function Schedule({ career, onEnter, onSkip }: { career: CareerData; onEnter: (id: string) => void; onSkip: () => void }) {
+  const s = career.state;
+  const week = Math.min(s.season?.week ?? 1, SEASON_WEEKS);
+  const blockedBy = (id: string) => career.events.find((e) => e.id === id)?.blockedBy ?? null;
+  const thisWeek = EVENTS.filter((e) => e.week === 'weekly' || e.week === week);
+  const upcoming = EVENTS.filter((e) => e.week !== 'weekly' && e.week > week).sort((a, b) => (a.week as number) - (b.week as number));
+  const last = s.seasonHistory?.[0];
   return (
-    <section>
-      {TIERS.map((tier, t) => (
-        <div key={tier}>
-          <h3>{tier}</h3>
-          <ul class="challenge-list">
-            {EVENTS.filter((e) => e.tier === t).map((ev) => {
-              const blocked = career.events.find((e) => e.id === ev.id)?.blockedBy ?? null;
-              return (
-                <li class="challenge-card" key={ev.id}>
-                  <div class="challenge-head">
-                    <div>
-                      <div class="ball-name">{ev.name}</div>
-                      <div class="muted small">
-                        {ev.games} game{ev.games > 1 ? 's' : ''} · {getOilPattern(ev.patternId).name} · {ev.field + 1} bowlers ·{' '}
-                        {centerForEvent(ev.id, ev.tier).name}
-                      </div>
-                    </div>
-                    <div class="challenge-best">
-                      <div class="ball-price">${ev.prizes[0]}</div>
-                      <div class="muted small">to the winner</div>
-                    </div>
-                  </div>
-                  <p class="small">{ev.description}</p>
-                  <button class="primary" disabled={!!blocked || !!career.entry} onClick={() => onEnter(ev.id)}>
-                    {career.entry
-                      ? 'Finish your current event first'
-                      : (blocked ?? `Enter${ev.entryFee ? ` ($${ev.entryFee})` : ' (free)'}`)}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+    <section class="schedule">
+      {week === 1 && last && (
+        <div class="season-recap">
+          <b>Season {last.season} is over.</b> {last.titles} title{last.titles === 1 ? '' : 's'}, ${last.earnings.toLocaleString()} won.
+          {last.awards.length > 0 && <div>🏆 {last.awards.join(' · ')}</div>}
+          <div class="muted small">You're {s.age} now.</div>
         </div>
-      ))}
+      )}
+      <h3>
+        Week {week} of {SEASON_WEEKS}
+      </h3>
+      <ul class="challenge-list">
+        {thisWeek.map((ev) => {
+          const blocked = blockedBy(ev.id);
+          return (
+            <li class={`challenge-card tour-${ev.tour}`} key={ev.id}>
+              <div class="challenge-head">
+                <div>
+                  <div class="ball-name">
+                    {ev.name}
+                    {ev.major && <span class="badge">major</span>}
+                  </div>
+                  <div class="muted small">
+                    {TOURS[ev.tour].name}
+                    {ev.place ? ` · ${ev.place}` : ''} · {ev.games} game{ev.games > 1 ? 's' : ''}
+                    {ev.stepladder ? ' + stepladder' : ''} · {getOilPattern(ev.patternId).name} · {ev.field + 1} bowlers ·{' '}
+                    {centerForEvent(ev.id, ev.tier).name}
+                  </div>
+                </div>
+                <div class="challenge-best">
+                  <div class="ball-price">${ev.prizes[0].toLocaleString()}</div>
+                  <div class="muted small">to the winner</div>
+                </div>
+              </div>
+              <p class="small">{ev.description}</p>
+              <button class="primary" disabled={!!blocked || !!career.entry} onClick={() => onEnter(ev.id)}>
+                {career.entry ? 'Finish your current event first' : (blocked ?? `Enter${ev.entryFee ? ` ($${ev.entryFee})` : ' (free)'}`)}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {!career.entry && <button onClick={onSkip}>{week === SEASON_WEEKS ? 'End the season' : `Skip to week ${week + 1}`}</button>}
+      <PointsRaces career={career} />
+      <h3>Coming up</h3>
+      <ul class="game-list upcoming">
+        {upcoming.map((ev) => {
+          const blocked = blockedBy(ev.id);
+          return (
+            <li class={`member${blocked && !/^Held in week/.test(blocked) ? ' locked' : ''}`} key={ev.id}>
+              <span>
+                <span class="muted small">Week {ev.week}</span> {ev.name}
+                {ev.major && <span class="badge">major</span>}
+              </span>
+              <span class="muted small">
+                {TOURS[ev.tour].name}
+                {blocked && !/^Held in week/.test(blocked) ? ` · ${blocked}` : ''}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </section>
+  );
+}
+
+/** The season's points races (Player of the Year). */
+function PointsRaces({ career }: { career: CareerData }) {
+  const races = Object.entries(career.points ?? {}) as [TourId, NonNullable<CareerData['points']>[TourId]][];
+  if (!races.length) return null;
+  return (
+    <>
+      {races.map(([tour, rows]) => (
+        <section class="points-race" key={tour}>
+          <h4>{TOURS[tour].name} points (Player of the Year)</h4>
+          <table class="league-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Bowler</th>
+                <th>Points</th>
+                <th>Events</th>
+                <th>Titles</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows!.map((r) => (
+                <tr key={`${r.rank}-${r.name}`} class={r.isPlayer ? 'you' : ''}>
+                  <td>{r.rank}</td>
+                  <td>{r.name}</td>
+                  <td>{r.points}</td>
+                  <td>{r.events}</td>
+                  <td>{r.titles || ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))}
+    </>
+  );
+}
+
+/** Careers from before ages: choose your age once. */
+function AgeSetter({ age, onAge }: { age: number; onAge: (age: number) => void }) {
+  const [value, setValue] = useState(age);
+  return (
+    <div class="challenge-card age-setter">
+      <b>How old is your bowler?</b>
+      <p class="muted small">Careers now run in seasons, a year each. The Senior Tour opens at 50. You can set this once.</p>
+      <div class="join-row">
+        <input
+          type="number"
+          min={16}
+          max={70}
+          value={value}
+          onInput={(e) => setValue(Number(e.currentTarget.value))}
+          aria-label="Your age"
+        />
+        <button class="primary" onClick={() => onAge(value)}>
+          Set age
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -531,24 +662,40 @@ function Contracts({ career, onSign, onRelease }: { career: CareerData; onSign: 
   const c = s.contract;
   const offers = career.offers ?? [];
   const wear = (kit: [string, string]) => updateSettings({ look: { ...settings.value.look, jersey: kit[0], accent: kit[1] } });
-  const terms = (t: ContractTerms) => (
-    <ul class="contract-terms small">
-      <li>
-        <b>${t.signingBonus}</b> to sign, <b>${t.perEvent}</b> an event for {t.events} events
-      </li>
-      <li>
-        Bonus: <b>${t.winBonus}</b> for a win, <b>${t.topThreeBonus}</b> for a top-3 finish
-      </li>
-      <li>
-        <b>{t.discountPct}% off</b> {getSponsor(t.sponsorId)?.brand} balls in the pro shop
-      </li>
-      <li>Target: a {t.goalAverage} average over the contract (for a renewal on better terms)</li>
-      <li>
-        The deal: throw their ball for at least {Math.round(BRAND_SHARE * 100)}% of your strike shots (spare balls don't count). Miss that
-        in an event and it isn't paid; twice, and the contract ends.
-      </li>
-    </ul>
-  );
+  const terms = (t: ContractTerms) => {
+    const company = getCompany(t.companyId);
+    const primary = getSponsor(t.sponsorId)?.brand;
+    return (
+      <ul class="contract-terms small">
+        <li>
+          {LEVEL_INFO[t.level].name} · {t.seasons} season{t.seasons > 1 ? 's' : ''}
+        </li>
+        <li>
+          <b>${t.budget.toLocaleString()}</b> staff budget a season (half at the start, half at week 9) for {company?.name} balls; unspent
+          credit is lost at season end
+        </li>
+        <li>
+          Staff price: <b>{t.discountPct}% off</b> {company?.brands.join(', ')}
+        </li>
+        {t.retainer > 0 && (
+          <li>
+            <b>${t.retainer.toLocaleString()}</b> retainer each season
+          </li>
+        )}
+        <li>
+          Incentives: TV stepladder finish up to <b>${STEPLADDER_INCENTIVES.network.major[0].toLocaleString()}</b> (a major on network TV),
+          televised 300 ${OTHER_INCENTIVES.televised300.toLocaleString()}, regional title ${OTHER_INCENTIVES.regionalTitle}, Player of the
+          Year up to ${OTHER_INCENTIVES.poy.national.toLocaleString()}, Rookie of the Year ${OTHER_INCENTIVES.roy.toLocaleString()}
+        </li>
+        <li>
+          <b>Exclusive:</b> in events you throw only {company?.name} balls (spare ball included
+          {company && !makesPlastic(company) ? ': they make none, so any spare ball' : ''}); at least half of their balls in your bag must
+          be {primary}
+        </li>
+        <li>Target: a {t.goalAverage} average for a renewal on better terms</li>
+      </ul>
+    );
+  };
   return (
     <section class="contracts">
       {c ? (
@@ -559,8 +706,8 @@ function Contracts({ career, onSign, onRelease }: { career: CareerData; onSign: 
                 <Kit sponsorId={c.sponsorId} /> {c.title}
               </div>
               <div class="muted small">
-                Event {Math.min(c.eventsDone + 1, c.events)} of {c.events} · earned ${c.earned}
-                {c.strikes ? ` · ${c.strikes} strike${c.strikes > 1 ? 's' : ''} (ball rule)` : ''}
+                {getCompany(c.companyId)?.name} · {c.seasonsLeft} season{c.seasonsLeft === 1 ? '' : 's'} left · earned $
+                {c.earned.toLocaleString()} · staff credit ${(s.staffCredit ?? 0).toLocaleString()}
               </div>
             </div>
             <div class="challenge-best">
@@ -568,10 +715,21 @@ function Contracts({ career, onSign, onRelease }: { career: CareerData; onSign: 
               <div class="muted small">avg (target {c.goalAverage})</div>
             </div>
           </div>
-          <div class="xp-bar" role="progressbar" aria-label="Contract progress" aria-valuenow={Math.round((100 * c.eventsDone) / c.events)}>
-            <div style={{ width: `${(100 * c.eventsDone) / c.events}%` }} />
-          </div>
+          {career.arsenalRule && <p class="error small">{career.arsenalRule}</p>}
           {terms(c)}
+          {c.incentives.length > 0 && (
+            <>
+              <h4>Incentives paid</h4>
+              <ul class="game-list">
+                {c.incentives.map((i, n) => (
+                  <li class="member" key={n}>
+                    <span>{i.label}</span>
+                    <b>${i.amount.toLocaleString()}</b>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <div class="challenge-actions">
             <button onClick={() => wear(getSponsor(c.sponsorId)!.kit)}>Wear their colours</button>
             <button class="danger" onClick={onRelease}>
@@ -582,7 +740,9 @@ function Contracts({ career, onSign, onRelease }: { career: CareerData; onSign: 
       ) : offers.length ? (
         <>
           <h3>Offers</h3>
-          <p class="muted small">Sponsors have noticed you. One contract at a time; new offers come after each event.</p>
+          <p class="muted small">
+            Each company offers the staff level you've earned. One contract at a time; new offers come after each event.
+          </p>
           <ul class="challenge-list">
             {offers.map((o) => (
               <li class="challenge-card" key={o.id}>
@@ -592,11 +752,11 @@ function Contracts({ career, onSign, onRelease }: { career: CareerData; onSign: 
                       <Kit sponsorId={o.sponsorId} /> {o.title}
                       {o.renewal && <span class="badge">renewal</span>}
                     </div>
-                    <div class="muted small">{o.events} events</div>
+                    <div class="muted small">{getCompany(o.companyId)?.name}</div>
                   </div>
                   <div class="challenge-best">
-                    <div class="ball-price">${o.perEvent}</div>
-                    <div class="muted small">an event</div>
+                    <div class="ball-price">${o.budget.toLocaleString()}</div>
+                    <div class="muted small">a season</div>
                   </div>
                 </div>
                 {terms(o)}
@@ -609,7 +769,8 @@ function Contracts({ career, onSign, onRelease }: { career: CareerData; onSign: 
         </>
       ) : (
         <p class="muted">
-          No offers yet. Sponsors start calling at level 3, or once you've played two events. Win and bowl well for better deals.
+          No offers yet. Companies start calling at level 3, or once you've played two events: first as pro shop / advisory staff, then
+          regional, national and pro staff as you climb the tours.
         </p>
       )}
       {!!s.contractHistory?.length && (
@@ -619,10 +780,10 @@ function Contracts({ career, onSign, onRelease }: { career: CareerData; onSign: 
             {s.contractHistory.map((h, i) => (
               <li class="member" key={i}>
                 <span>
-                  <Kit sponsorId={h.sponsorId} /> {h.title} · {h.events} event{h.events === 1 ? '' : 's'}
+                  <Kit sponsorId={h.sponsorId} /> {h.title}
                 </span>
                 <span class="muted small">
-                  ${h.earned} · {h.outcome}
+                  ${h.earned.toLocaleString()} · {h.outcome}
                 </span>
               </li>
             ))}
@@ -685,7 +846,11 @@ function Bag({
   return (
     <section>
       <h3>Your bag ({career.arsenal.length}/8)</h3>
-      <p class="muted small">You can switch between these during an event. The first is your starting ball.</p>
+      <p class="muted small">
+        You can switch between these during an event. The first one {career.state.contract ? 'your contract allows ' : ''}is your starting
+        ball.
+      </p>
+      {career.arsenalRule && <p class="error small">{career.arsenalRule}</p>}
       <ul class="game-list">
         {career.arsenal.map((b) => {
           const spec = getBall(b.ballId);
@@ -696,6 +861,7 @@ function Bag({
                 <span class="ball-dot" style={{ background: spec.colors[0] }} />
                 <span class="bag-ball-name">
                   {spec.brand} {spec.name}
+                  {b.allowed === false && <span class="badge off">not allowed by your contract</span>}
                 </span>
                 <span class="muted small">
                   {b.layout.drillAngleDeg}° x {b.layout.pinToPapIn}" · {b.grit} grit{b.wornGrit !== b.grit ? ` (now ${b.wornGrit})` : ''}

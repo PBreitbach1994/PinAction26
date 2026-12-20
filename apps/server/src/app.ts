@@ -48,6 +48,7 @@ import {
   resurfaceSchema,
   spendSchema,
   startCareerSchema,
+  careerAgeSchema,
   addMembersSchema,
   addRollSchema,
   createGameSchema,
@@ -284,7 +285,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post('/api/career', async (req, reply) => {
     const user = await requireUser(req);
     const body = startCareerSchema.parse(req.body);
-    await career.startCareer(opts.pool, user.id, body.styleId, body.hand);
+    await career.startCareer(opts.pool, user.id, body.styleId, body.hand, body.age);
     return reply.status(201).send(await career.getCareer(opts.pool, user.id, user.displayName));
   });
 
@@ -300,6 +301,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return career.getCareer(opts.pool, user.id, user.displayName);
   });
 
+  app.post('/api/career/week', async (req) => {
+    const user = await requireUser(req);
+    await career.skipWeek(opts.pool, user.id);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+  app.post('/api/career/age', async (req) => {
+    const user = await requireUser(req);
+    await career.chooseAge(opts.pool, user.id, careerAgeSchema.parse(req.body).age);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
   app.post('/api/career/contract', async (req) => {
     const user = await requireUser(req);
     await career.signOffer(opts.pool, user.id, signContractSchema.parse(req.body).offerId);
