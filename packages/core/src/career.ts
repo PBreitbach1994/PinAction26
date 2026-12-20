@@ -3,6 +3,13 @@ import { getStyle, physicalGame, type BowlerStyle, type Release } from './bowler
 import { hashSeed, seededRandom } from './random';
 import type { ActiveContract, ContractRecord } from './contracts';
 import type { SeasonRecord, SeasonState } from './tours';
+import type { Footwear } from './shoes';
+
+export interface OwnedShoe {
+  shoeId: string;
+  soleIds: string[];
+  heelIds: string[];
+}
 
 /**
  * Career mode: a bowler who improves with play. Progress comes from two
@@ -67,6 +74,8 @@ export interface CareerState {
   seasonHistory?: SeasonRecord[];
   /** Sponsor's staff credit: spends on their balls in the pro shop. */
   staffCredit?: number;
+  /** Shoes owned (with the soles and heels for each) and what's on now. */
+  shoes?: { owned: OwnedShoe[]; wearing: Footwear };
 }
 
 export function newCareer(styleId: string, hand: 'right' | 'left'): CareerState {

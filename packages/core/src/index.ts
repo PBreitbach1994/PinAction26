@@ -30,3 +30,4 @@ export * from './testDrive';
 export * from './look';
 export * from './contracts';
 export * from './tours';
+export * from './shoes';

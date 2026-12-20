@@ -269,3 +269,25 @@ test('the spare coach: at a leave it gives the key pin, stance and target', asyn
   }
   expect(errors).toEqual([]);
 });
+
+test('shoes and approaches: the slide shows in the game, and soles can be switched between shots', async ({ page }) => {
+  const errors = await openGame(page);
+  await page.getByRole('button', { name: /My bowler/ }).click();
+  await page.getByLabel('Shoes', { exact: true }).selectOption('dexter-the-9');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await startGame(page);
+  const footing = page.locator('.footing');
+  await expect(footing).toContainText(/Approaches: (very sticky|sticky|medium|slick|very slick)/);
+  await expect(footing).toContainText('Dexter THE 9');
+  await expect(footing).toContainText(/slide: (sticking|a little short|smooth|a little long|sliding too far)/);
+  // The grippiest sole on any approach but the slickest sticks; the slickest on any but the stickiest slides long.
+  await page.getByLabel('Slide sole').selectOption('the9-s1');
+  await page.getByLabel('Heel').selectOption('dex-h1');
+  await expect(footing).toContainText(/slide: (sticking|a little short)/);
+  await page.getByLabel('Slide sole').selectOption('the9-s10');
+  await page.getByLabel('Heel').selectOption('dex-h8');
+  await expect(footing).toContainText(/slide: (sliding too far|a little long)/);
+  await bowl(page);
+  await waitForFirstMark(page);
+  expect(errors).toEqual([]);
+});

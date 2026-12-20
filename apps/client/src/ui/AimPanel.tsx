@@ -1,4 +1,4 @@
-import { getBall, getStyle } from '@pinaction/core';
+import { getBall, getShoe, getStyle } from '@pinaction/core';
 import type { GameController } from '../game/controller';
 import { game } from '../game/controller';
 import { bagFor, bowlerFor } from '../game/session';
@@ -63,6 +63,7 @@ export function AimPanel({ ctl }: { ctl: GameController }) {
           ))}
         </div>
       )}
+      <Footing ctl={ctl} disabled={disabled} />
       {game.coach.value && <p class="coach-tip">{game.coach.value}</p>}
     </div>
   );
@@ -78,6 +79,54 @@ function Row(props: { label: string; value: string; hint: string; children: prea
         <div class="aim-value">{props.value}</div>
       </div>
       <div class="aim-buttons">{props.children}</div>
+    </div>
+  );
+}
+
+/** Today's approaches and the slide-foot setup: switch soles and heels between shots. */
+function Footing({ ctl, disabled }: { ctl: GameController; disabled: boolean }) {
+  const f = game.footing.value;
+  const session = ctl.session;
+  if (!f || !session) return null;
+  const player = session.players[session.currentIndex];
+  const shoe = getShoe(f.footwear.shoeId);
+  const parts = ctl.shoePartsOf(player);
+  const soles = shoe.soles.filter((x) => parts.soleIds.includes(x.id));
+  const heels = shoe.heels.filter((x) => parts.heelIds.includes(x.id));
+  const tone = f.work.feel === 'smooth' ? 'ok' : f.work.feel.startsWith('a little') ? 'warn-soft' : 'warn';
+  return (
+    <div class="footing">
+      <div class="small">
+        Approaches: <b>{f.approach.label}</b> · {shoe.brand} {shoe.name} · <span class={`feel ${tone}`}>slide: {f.work.feel}</span>
+      </div>
+      {(soles.length > 1 || heels.length > 1) && (
+        <div class="footing-parts">
+          <select
+            aria-label="Slide sole"
+            disabled={disabled}
+            value={f.footwear.soleId}
+            onChange={(e) => ctl.setFootwear({ soleId: e.currentTarget.value })}
+          >
+            {soles.map((x) => (
+              <option value={x.id} key={x.id}>
+                Sole {x.name} ({x.slide})
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Heel"
+            disabled={disabled}
+            value={f.footwear.heelId}
+            onChange={(e) => ctl.setFootwear({ heelId: e.currentTarget.value })}
+          >
+            {heels.map((x) => (
+              <option value={x.id} key={x.id}>
+                Heel {x.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </div>
   );
 }

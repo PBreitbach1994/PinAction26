@@ -244,3 +244,8 @@ export const pushEndpointSchema = z.object({ endpoint: z.string().max(1000) }).s
 export const signContractSchema = z.object({ offerId: z.string().min(1).max(80) }).strict();
 
 export const updateRequestSchema = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/) }).strict();
+
+const partId = z.string().min(1).max(40);
+export const buyShoesSchema = z.object({ shoeId: partId }).strict();
+export const buyShoePartSchema = z.object({ shoeId: partId, partId }).strict();
+export const wearShoesSchema = z.object({ shoeId: partId, soleId: partId, heelId: partId }).strict();

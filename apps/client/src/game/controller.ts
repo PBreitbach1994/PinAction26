@@ -29,7 +29,7 @@ import {
 } from '@pinaction/core';
 import type { LaneScene } from '../render/laneScene';
 import { sound } from '../audio';
-import { settings } from '../settings';
+import { settings, updateSettings } from '../settings';
 import type { Celebration } from './celebrations';
 import { Coach, coachRequest, type CoachReply } from './coach';
 import { newLocalId, saveLocalGame, type LocalGame } from '../net/localGame';
@@ -48,6 +48,7 @@ import {
 } from './session';
 import { swingPose } from '../render/bowler';
 import { DEFAULT_LOOK, JERSEY_COLOURS, type BowlerLook } from '@pinaction/core';
+import { approachFor, footwork, getShoe, HOUSE_SHOES, parseFootwear, type Approach, type Footwear, type Footwork } from '@pinaction/core';
 import type { LiveRoom, LiveShot } from '../net/live';
 
 export type { ClientPlayer, BagBall } from './session';
@@ -77,6 +78,8 @@ export const game = {
   /** A message for the player that isn't about one shot (e.g. the server corrected a result). */
   notice: signal<string | null>(null),
   coaching: signal(false),
+  /** Today's approaches, and how the current bowler's slide goes on them. */
+  footing: signal<{ approach: Approach; footwear: Footwear; work: Footwork } | null>(null),
 };
 
 const RESULT_PAUSE = 2.6; // seconds to show the result before the next ball
@@ -165,7 +168,49 @@ export class GameController {
 
   /** Which bowling center to draw (purely visual). */
   setCenter(id: string) {
+    this.centerId = id;
     this.scene.setCenter(id);
+  }
+  private centerId = 'neon-nights';
+  /** Today's approaches (fixed for a game: by its id when it has one). */
+  private approach: Approach = approachFor('neon-nights', 'start');
+  /** The next game's key for its approaches (a server game's id). */
+  private approachKey: string | null = null;
+
+  /** A player's shoes and slide-foot setup now. */
+  footwearOf(p: ClientPlayer): Footwear {
+    return p.footwear ?? (p.isMe || !this.session?.players.some((x) => x.isMe) ? settings.value.footwear : HOUSE_SHOES);
+  }
+
+  /** The soles and heels a player can switch to. */
+  shoePartsOf(p: ClientPlayer): { soleIds: string[]; heelIds: string[] } {
+    if (p.shoeParts) return p.shoeParts;
+    const shoe = getShoe(this.footwearOf(p).shoeId);
+    return { soleIds: shoe.soles.map((x) => x.id), heelIds: shoe.heels.map((x) => x.id) };
+  }
+
+  /** Changes the current bowler's sole or heel (between shots, as on the lanes). */
+  setFootwear(patch: Partial<Footwear>) {
+    const s = this.session;
+    if (!s || game.phase.value !== 'aiming') return;
+    const p = this.player;
+    const f = parseFootwear({ ...this.footwearOf(p), ...patch });
+    p.footwear = f;
+    if (!p.shoeParts && (p.isMe || !s.players.some((x) => x.isMe))) updateSettings({ footwear: f });
+    p.onFootwear?.(f);
+    this.refreshFooting();
+    sound.tick(1.2);
+  }
+
+  private refreshFooting() {
+    const s = this.session;
+    if (!s) return;
+    const p = s.players[s.currentIndex];
+    if (!p) return;
+    const footwear = this.footwearOf(p);
+    const work = footwork(footwear, this.approach);
+    game.footing.value = { approach: this.approach, footwear, work };
+    this.scene.bowlerSlideOffset(work.slideOffset);
   }
 
   /**
@@ -400,6 +445,7 @@ export class GameController {
    * career attributes).
    */
   resumeFromServer(detail: GameDetail, extra: { players?: Partial<ClientPlayer>[] } = {}) {
+    this.approachKey = detail.id;
     const local: LocalGame = {
       localId: newLocalId(),
       patternId: detail.patternId,
@@ -427,6 +473,8 @@ export class GameController {
   }
 
   private begin(session: BowlSession) {
+    this.approach = approachFor(this.centerId, this.approachKey ?? `${Date.now()}`);
+    this.approachKey = null;
     // A game reloaded because of a correction keeps its notice; anything else clears it.
     if (!(session instanceof MatchSession && this.resyncing)) game.notice.value = null;
     this.session = session;
@@ -484,6 +532,7 @@ export class GameController {
     });
     this.resyncIfCorrected();
     this.scene.setBall(this.currentBall().ballId);
+    this.refreshFooting();
     this.scene.setCamera('aim');
     this.refreshAim();
     this.scene.syncPins(this.sim.pinPoses());
@@ -603,7 +652,9 @@ export class GameController {
     const s = this.session;
     if (s && s.pinsForNextBall().length === 10)
       this.strikeStance[s.currentIndex] = { aim: { ...game.aim.value }, ball: this.bagIndex[s.currentIndex] ?? 0 };
-    const release = releaseQuality(r.releaseError, bowlerFor(this.player).accuracy);
+    // How the slide went: the wrong sole for the approach costs timing.
+    const work = footwork(this.footwearOf(this.player), this.approach);
+    const release = releaseQuality(r.releaseError + work.timingBias, bowlerFor(this.player).accuracy * work.accuracy);
     const params = this.vary(this.throwFor(r.power, release), release);
     this.pendingThrow = { params, release, power: r.power };
     this.scene.bowlerSwing({ progress: 1, arm: 0, released: true });

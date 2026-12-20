@@ -1,6 +1,6 @@
 import { signal, effect } from '@preact/signals';
 import type { PlayerSetup } from '@pinaction/core';
-import { DEFAULT_LOOK, parseLook, type BowlerLook } from '@pinaction/core';
+import { DEFAULT_LOOK, HOUSE_SHOES, parseFootwear, parseLook, type BowlerLook, type Footwear } from '@pinaction/core';
 import type { BagBall } from './game/session';
 
 /** A bowler in game setup; isMe marks the signed-in user. */
@@ -30,6 +30,8 @@ export interface Settings {
   players: SetupPlayer[];
   /** How you look on the approach (jersey...); kept with your account when signed in. */
   look: BowlerLook;
+  /** Shoes for play and online games (career shoes are bought in the pro shop). */
+  footwear: Footwear;
 }
 
 const KEY = 'pinaction26.settings.v1';
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pair: false,
   onlineBowler: 'career',
   look: DEFAULT_LOOK,
+  footwear: { ...HOUSE_SHOES },
   players: [{ name: 'Player 1', styleId: 'tweener', hand: 'right', ballId: 'hybrid-benchmark', bumpers: false, isMe: true }],
 };
 
@@ -58,6 +61,7 @@ export function parseSettings(raw: string | null): Settings {
     const merged = { ...structuredClone(DEFAULT_SETTINGS), ...data };
     if (!Array.isArray(merged.players) || merged.players.length === 0) merged.players = structuredClone(DEFAULT_SETTINGS.players);
     merged.look = parseLook(merged.look);
+    merged.footwear = parseFootwear(merged.footwear);
     // Before Automatic existed everyone had High stored without choosing it: they get Automatic.
     if (!('qualityV2' in data)) merged.quality = merged.quality === 'low' ? 'low' : 'auto';
     if (!['auto', 'high', 'low'].includes(merged.quality)) merged.quality = 'auto';

@@ -70,6 +70,8 @@ export class BowlerFigure {
   private z = STANCE_Z;
   private pose: SwingPose = { progress: 0, arm: 0.35, released: false };
   private followTime = 0;
+  /** Extra slide at the line in metres (negative: stops short). */
+  slideOffset = 0;
 
   constructor() {
     if (this.jerseyCanvas) {
@@ -209,7 +211,7 @@ export class BowlerFigure {
     const side = this.hand === 'right' ? 1 : -1;
     // Four steps and a slide; the last 15% is the slide.
     const walk = Math.min(1, progress / 0.85);
-    this.z = STANCE_Z + (SLIDE_Z - STANCE_Z) * (1 - (1 - progress) ** 1.15);
+    this.z = STANCE_Z + (SLIDE_Z - this.slideOffset - STANCE_Z) * (1 - (1 - progress) ** 1.15);
     this.group.position.set(this.x, 0, this.z);
     const step = walk * 4; // 0..4
     const phase = step * Math.PI;

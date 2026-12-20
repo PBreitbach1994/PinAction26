@@ -245,3 +245,34 @@ test('career contracts: offers once noticed, sign one, wear their colours, and t
   await expect(page.getByRole('button', { name: /sponsor price, was \$/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('career shoes: rental to start, buy shoes from the shoe wall, add a sole', async ({ page }) => {
+  const user = `shoes-${Math.random().toString(36).slice(2, 8)}@test.local`;
+  const errors = await openGame(page, { user });
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('button', { name: 'Start career' }).click();
+  const db = new pg.Client({
+    connectionString: (process.env.TEST_DATABASE_URL ?? 'postgres://pinaction:test@localhost:5432/postgres').replace(
+      /\/[^/]*$/,
+      '/pinaction_e2e',
+    ),
+  });
+  await db.connect();
+  await db.query(`update careers set state = jsonb_set(state, '{money}', '1000') where user_id = (select id from users where email = $1)`, [
+    user,
+  ]);
+  await db.end();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: /Career/ }).click();
+  await page.getByRole('tab', { name: 'Bag & pro shop' }).click();
+  await expect(page.locator('.owned-shoe')).toContainText('Rental shoes');
+  await page.getByRole('button', { name: 'Shoe wall' }).click();
+  await page
+    .locator('.shoe-wall .challenge-card', { hasText: 'SST 8 Pro' })
+    .getByRole('button', { name: /Buy for/ })
+    .click();
+  await expect(page.locator('.owned-shoe', { hasText: 'SST 8 Pro' })).toContainText('wearing');
+  await page.getByLabel('Buy a sole or heel for the SST 8 Pro').selectOption('sst-s10');
+  await expect(page.locator('.owned-shoe', { hasText: 'SST 8 Pro' })).toContainText('SST S10');
+  expect(errors).toEqual([]);
+});

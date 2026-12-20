@@ -9,7 +9,16 @@ import { onlineTodo } from './todo';
 import { notify, Push } from './push';
 import { Updates } from './updates';
 import { Health } from './health';
-import { joinLeagueSchema, signContractSchema, updateRequestSchema, pushSubscriptionSchema, pushEndpointSchema } from './schemas';
+import {
+  buyShoePartSchema,
+  buyShoesSchema,
+  wearShoesSchema,
+  joinLeagueSchema,
+  signContractSchema,
+  updateRequestSchema,
+  pushSubscriptionSchema,
+  pushEndpointSchema,
+} from './schemas';
 import { honorsAndStats, houseRecords } from './honors';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
@@ -301,6 +310,22 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return career.getCareer(opts.pool, user.id, user.displayName);
   });
 
+  app.post('/api/career/shoes', async (req) => {
+    const user = await requireUser(req);
+    await career.buyShoes(opts.pool, user.id, buyShoesSchema.parse(req.body).shoeId);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+  app.post('/api/career/shoes/part', async (req) => {
+    const user = await requireUser(req);
+    const b = buyShoePartSchema.parse(req.body);
+    await career.buyShoePart(opts.pool, user.id, b.shoeId, b.partId);
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
+  app.post('/api/career/shoes/wear', async (req) => {
+    const user = await requireUser(req);
+    await career.wearShoes(opts.pool, user.id, wearShoesSchema.parse(req.body));
+    return career.getCareer(opts.pool, user.id, user.displayName);
+  });
   app.post('/api/career/week', async (req) => {
     const user = await requireUser(req);
     await career.skipWeek(opts.pool, user.id);

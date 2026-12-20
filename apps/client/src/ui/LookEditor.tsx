@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import * as THREE from 'three';
-import { JERSEY_COLOURS, JERSEY_PATTERNS, PATTERN_NAMES, parseLook, SKIN_TONES, type BowlerLook } from '@pinaction/core';
+import {
+  JERSEY_COLOURS,
+  JERSEY_PATTERNS,
+  PATTERN_NAMES,
+  parseFootwear,
+  parseLook,
+  SHOES,
+  SKIN_TONES,
+  type BowlerLook,
+} from '@pinaction/core';
 import { account } from '../net/account';
 import { api } from '../net/api';
 import { BowlerFigure } from '../render/bowler';
@@ -69,6 +78,22 @@ export function LookEditor() {
           />
         </label>
       </div>
+      <h3>Shoes (play and online)</h3>
+      <label>
+        <select
+          aria-label="Shoes"
+          value={settings.value.footwear.shoeId}
+          onChange={(e) => updateSettings({ footwear: parseFootwear({ shoeId: e.currentTarget.value }) })}
+        >
+          {SHOES.map((x) => (
+            <option value={x.id} key={x.id}>
+              {x.brand} {x.name}
+              {x.interchangeable ? ' (interchangeable soles and heels)' : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p class="muted small">Change soles and heels in the game to suit the approaches. In your career you buy shoes in the pro shop.</p>
       <h3>Everything else</h3>
       <ColourRow
         label="Trousers"

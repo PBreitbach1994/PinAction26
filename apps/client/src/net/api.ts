@@ -65,6 +65,8 @@ export interface Career {
   contractCompany?: string | null;
   /** Why your bag breaks your contract's arsenal rule, if it does. */
   arsenalRule?: string | null;
+  /** Why your shoes break your contract (staff wear the company's shoes), if they do. */
+  shoeRule?: string | null;
   recent: { eventId: string; place: number | null; prize: number | null; xp: number | null }[];
 }
 export type { Attributes };
@@ -460,6 +462,11 @@ export const api = {
     request<{ career: Career }>('POST', '/api/career', { styleId, hand, age }).then((r) => r.career),
   setCareerRelease: (release: Release | null) =>
     request<{ career: Career }>('PUT', '/api/career/release', { release }).then((r) => r.career),
+  buyShoes: (shoeId: string) => request<{ career: Career }>('POST', '/api/career/shoes', { shoeId }).then((r) => r.career),
+  buyShoePart: (shoeId: string, partId: string) =>
+    request<{ career: Career }>('POST', '/api/career/shoes/part', { shoeId, partId }).then((r) => r.career),
+  wearShoes: (f: { shoeId: string; soleId: string; heelId: string }) =>
+    request<{ career: Career }>('POST', '/api/career/shoes/wear', f).then((r) => r.career),
   skipWeek: () => request<{ career: Career }>('POST', '/api/career/week', {}).then((r) => r.career),
   setAge: (age: number) => request<{ career: Career }>('POST', '/api/career/age', { age }).then((r) => r.career),
   signContract: (offerId: string) => request<{ career: Career }>('POST', '/api/career/contract', { offerId }).then((r) => r.career),

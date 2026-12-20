@@ -28,6 +28,7 @@ import {
   type ThrowParams,
   parseLook,
   type BowlerLook,
+  type Footwear,
 } from '@pinaction/core';
 import { queue } from '../net/account';
 import { api } from '../net/api';
@@ -57,6 +58,12 @@ export type ClientPlayer = PlayerSetup & {
   bowler?: BowlerOverride;
   /** How they look on the approach (another player's, in live games). */
   look?: BowlerLook;
+  /** Shoes and slide-foot setup (defaults to the device's, see settings). */
+  footwear?: Footwear;
+  /** The soles and heels they can switch to (career: what they own; otherwise every one the shoe takes). */
+  shoeParts?: { soleIds: string[]; heelIds: string[] };
+  /** Called when they change sole or heel (a career saves it to the career's shoes). */
+  onFootwear?: (f: Footwear) => void;
 };
 
 /**

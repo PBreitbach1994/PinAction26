@@ -399,6 +399,11 @@ export class LaneScene {
     };
   }
 
+  /** How far the slide carries (sticking stops short, a slick sole slides long). */
+  bowlerSlideOffset(metres: number) {
+    this.bowler.slideOffset = metres;
+  }
+
   setBowlerLook(look: BowlerLook) {
     this.bowler.setLook(look);
   }

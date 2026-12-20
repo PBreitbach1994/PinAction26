@@ -3,6 +3,10 @@ import {
   addXp,
   applyEventOutcome,
   canEnterNow,
+  getShoe,
+  PART_PRICE,
+  SHOE_COMPANY,
+  shoesAllowed,
   advanceWeek,
   arsenalRule,
   ballAllowed,
@@ -227,6 +231,7 @@ export async function getCareer(db: Db, userId: string, playerName: string) {
         bag.map((b) => b.ballId),
       ),
       recent,
+      shoeRule: shoesAllowed(state.contract?.companyId, state.shoes?.wearing.shoeId ?? 'house'),
     },
   };
 }
@@ -400,6 +405,8 @@ export async function enterEvent(pool: Pool, userId: string, eventId: string) {
       (await arsenal(c, userId)).map((b) => b.ballId),
     );
     if (rule) throw new HttpError(422, rule);
+    const shoeRule = shoesAllowed(s.contract?.companyId, s.shoes?.wearing.shoeId ?? 'house');
+    if (shoeRule) throw new HttpError(422, shoeRule);
     const active = await c.query(`select 1 from career_entries where user_id = $1 and status = 'active'`, [userId]);
     if (active.rowCount) throw new HttpError(409, 'Finish or withdraw from your current event first');
     await saveState(c, userId, { ...s, money: s.money - ev.entryFee });
@@ -566,4 +573,67 @@ export async function contractAllows(c: Db, userId: string, ballId: string): Pro
   const s = await loadState(c, userId);
   if (!s?.contract || ballAllowed(s.contract, ballId)) return null;
   return `your contract allows only ${getCompany(s.contract.companyId)?.name} balls`;
+}
+
+/** A sponsor's shoes are at staff price (and staff credit pays first) for their staff. */
+function shoePayment(s: CareerState, brand: string, list: number) {
+  const staff = !!s.contract && SHOE_COMPANY[brand] === s.contract.companyId;
+  const price = staff ? Math.round(list * (1 - s.contract!.discountPct / 100)) : list;
+  const credit = staff ? Math.min(s.staffCredit ?? 0, price) : 0;
+  const cash = price - credit;
+  if (s.money < cash)
+    throw new HttpError(422, `That costs $${cash}${credit ? ` after $${credit} staff credit` : ''}; you have $${s.money}`);
+  return { ...s, money: s.money - cash, staffCredit: (s.staffCredit ?? 0) - credit };
+}
+
+/** Buys a pair of shoes (with the soles and heels that come in the box) and puts them on. */
+export async function buyShoes(pool: Pool, userId: string, shoeId: string) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    const shoe = getShoe(shoeId);
+    if (shoe.id !== shoeId) throw new HttpError(400, 'Unknown shoes');
+    const owned = s.shoes!.owned;
+    if (owned.some((o) => o.shoeId === shoeId)) throw new HttpError(409, 'You have these shoes already');
+    const paid = shoePayment(s, shoe.brand, shoe.price);
+    const entry = {
+      shoeId,
+      soleIds: shoe.soles.slice(0, shoe.included.soles).map((x) => x.id),
+      heelIds: shoe.heels.slice(0, shoe.included.heels).map((x) => x.id),
+    };
+    await saveState(c, userId, {
+      ...paid,
+      shoes: { owned: [...owned, entry], wearing: { shoeId, soleId: entry.soleIds[0], heelId: entry.heelIds[0] } },
+    });
+  });
+}
+
+/** Buys another sole or heel for shoes you own. */
+export async function buyShoePart(pool: Pool, userId: string, shoeId: string, partId: string) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    const shoe = getShoe(shoeId);
+    const mine = s.shoes!.owned.find((o) => o.shoeId === shoeId);
+    if (!mine || shoe.id !== shoeId) throw new HttpError(404, "You don't have those shoes");
+    if (!shoe.interchangeable) throw new HttpError(422, `The ${shoe.name} has a fixed sole and heel`);
+    const isSole = shoe.soles.some((x) => x.id === partId);
+    const isHeel = shoe.heels.some((x) => x.id === partId);
+    if (!isSole && !isHeel) throw new HttpError(400, "That part doesn't fit these shoes");
+    if (mine.soleIds.includes(partId) || mine.heelIds.includes(partId)) throw new HttpError(409, 'You have that one already');
+    const paid = shoePayment(s, shoe.brand, PART_PRICE);
+    const owned = s.shoes!.owned.map((o) =>
+      o.shoeId !== shoeId ? o : isSole ? { ...o, soleIds: [...o.soleIds, partId] } : { ...o, heelIds: [...o.heelIds, partId] },
+    );
+    await saveState(c, userId, { ...paid, shoes: { ...s.shoes!, owned } });
+  });
+}
+
+/** Puts on shoes you own, with a sole and heel you have for them (between shots too). */
+export async function wearShoes(pool: Pool, userId: string, f: { shoeId: string; soleId: string; heelId: string }) {
+  return transaction(pool, async (c) => {
+    const s = await requireState(c, userId, true);
+    const mine = s.shoes!.owned.find((o) => o.shoeId === f.shoeId);
+    if (!mine) throw new HttpError(404, "You don't have those shoes");
+    if (!mine.soleIds.includes(f.soleId) || !mine.heelIds.includes(f.heelId)) throw new HttpError(422, "You don't have that sole or heel");
+    await saveState(c, userId, { ...s, shoes: { ...s.shoes!, wearing: { ...f } } });
+  });
 }

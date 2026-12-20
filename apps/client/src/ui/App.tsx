@@ -102,6 +102,11 @@ export function App({ ctl, error }: { ctl: GameController | null; error: string 
             .filter((b) => b.allowed !== false)
             .map((b) => ({ ballId: b.ballId, layout: b.layout, grit: b.wornGrit, soak: b.soak })),
           ballId: career.arsenal.find((b) => b.allowed !== false)?.ballId,
+          // Your career shoes, with the soles and heels you own for them.
+          footwear: career.state.shoes?.wearing,
+          shoeParts: career.state.shoes?.owned.find((o) => o.shoeId === career.state.shoes?.wearing.shoeId),
+          // Switching soles or heels mid-game keeps the setup on your career shoes.
+          onFootwear: (f) => void api.wearShoes(f).catch(() => {}),
         },
       ],
       // Each event game is on its own lane (set by the server).

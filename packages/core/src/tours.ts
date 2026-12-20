@@ -11,6 +11,7 @@ import {
   type TourId,
 } from './career';
 import { hashSeed } from './random';
+import { HOUSE_SHOES } from './shoes';
 
 /**
  * Tours and seasons, as in real bowling.
@@ -95,7 +96,7 @@ export interface SeasonRecord {
 
 /** Fills in the season fields for a career (new, or from before tours). */
 export function normaliseCareer(state: CareerState, newSeed: () => number): CareerState {
-  if (state.season && state.careerSeed !== undefined && state.age !== undefined) return state;
+  if (state.season && state.careerSeed !== undefined && state.age !== undefined && state.shoes) return state;
   return {
     ...state,
     careerSeed: state.careerSeed ?? newSeed(),
@@ -106,6 +107,11 @@ export function normaliseCareer(state: CareerState, newSeed: () => number): Care
     titles: state.titles ?? {},
     majors: state.majors ?? 0,
     seasonHistory: state.seasonHistory ?? [],
+    // Everyone starts in rental shoes.
+    shoes: state.shoes ?? {
+      owned: [{ shoeId: HOUSE_SHOES.shoeId, soleIds: [HOUSE_SHOES.soleId], heelIds: [HOUSE_SHOES.heelId] }],
+      wearing: { ...HOUSE_SHOES },
+    },
   };
 }
 

@@ -13,7 +13,12 @@ import {
   invalidRelease,
   MAX_LEVEL,
   getCompany,
+  getShoe,
   makesPlastic,
+  PART_PRICE,
+  SHOE_COMPANY,
+  SHOES,
+  type Footwear,
   LEVEL_INFO,
   STEPLADDER_INCENTIVES,
   OTHER_INCENTIVES,
@@ -207,6 +212,14 @@ export function Career({ onBowl }: { onBowl: (gameId: string, career: CareerData
           onResurface={(b, grit) => act(() => api.resurface(b.id, grit), 'Resurfaced.')}
           onDeoil={(b) => act(() => api.deoil(b.id), 'De-oiled.')}
           onSell={(b) => window.confirm(`Sell the ${getBall(b.ballId).name}?`) && act(() => api.sellBall(b.id), 'Sold.')}
+        />
+      )}
+      {tab === 'bag' && (
+        <Shoes
+          career={career}
+          onBuy={(id) => act(() => api.buyShoes(id), 'New shoes on.')}
+          onPart={(shoeId, partId) => act(() => api.buyShoePart(shoeId, partId), 'Bought.')}
+          onWear={(f) => act(() => api.wearShoes(f), 'Changed.')}
         />
       )}
       <button onClick={() => navigate('menu')}>Back</button>
@@ -932,5 +945,124 @@ function BallCondition({ ball }: { ball: OwnedBall }) {
         <div style={{ width: `${100 - soakPct}%` }} />
       </div>
     </div>
+  );
+}
+
+/** Career shoes: what you own (and their soles and heels), what's on, the shoe wall. */
+function Shoes({
+  career,
+  onBuy,
+  onPart,
+  onWear,
+}: {
+  career: CareerData;
+  onBuy: (shoeId: string) => void;
+  onPart: (shoeId: string, partId: string) => void;
+  onWear: (f: Footwear) => void;
+}) {
+  const s = career.state;
+  const shoes = s.shoes;
+  const [shopping, setShopping] = useState(false);
+  if (!shoes) return null;
+  const staffShoe = (brand: string) => !!s.contract && SHOE_COMPANY[brand] === s.contract.companyId;
+  const priceOf = (brand: string, list: number) => (staffShoe(brand) ? Math.round(list * (1 - s.contract!.discountPct / 100)) : list);
+  const wearing = shoes.wearing;
+  return (
+    <section class="shoes">
+      <h3>Shoes</h3>
+      <p class="muted small">
+        Match your slide sole to the approaches: too much grip and you stick and pull the ball, too much slide and you push it. Performance
+        shoes take interchangeable soles (a higher number slides more) and heels (a lower number brakes harder); change them between shots
+        in the game.
+      </p>
+      {career.shoeRule && <p class="error small">{career.shoeRule}</p>}
+      <ul class="game-list">
+        {shoes.owned.map((o) => {
+          const shoe = getShoe(o.shoeId);
+          const on = wearing.shoeId === o.shoeId;
+          const missingSoles = shoe.soles.filter((x) => !o.soleIds.includes(x.id));
+          const missingHeels = shoe.heels.filter((x) => !o.heelIds.includes(x.id));
+          return (
+            <li class="member owned-shoe" key={o.shoeId}>
+              <div>
+                <b>
+                  {shoe.brand} {shoe.name}
+                </b>{' '}
+                {on && <span class="badge">wearing</span>}
+                <div class="muted small">
+                  Soles:{' '}
+                  {shoe.soles
+                    .filter((x) => o.soleIds.includes(x.id))
+                    .map((x) => x.name)
+                    .join(', ')}{' '}
+                  · heels:{' '}
+                  {shoe.heels
+                    .filter((x) => o.heelIds.includes(x.id))
+                    .map((x) => x.name)
+                    .join(', ')}
+                </div>
+                {shoe.interchangeable && (missingSoles.length > 0 || missingHeels.length > 0) && (
+                  <select
+                    aria-label={`Buy a sole or heel for the ${shoe.name}`}
+                    value=""
+                    onChange={(e) => e.currentTarget.value && onPart(o.shoeId, e.currentTarget.value)}
+                  >
+                    <option value="">Buy a sole or heel (${priceOf(shoe.brand, PART_PRICE)})…</option>
+                    {missingSoles.map((x) => (
+                      <option value={x.id} key={x.id}>
+                        Sole {x.name} (slide {x.slide})
+                      </option>
+                    ))}
+                    {missingHeels.map((x) => (
+                      <option value={x.id} key={x.id}>
+                        Heel {x.name} (brake {x.brake})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              {!on && <button onClick={() => onWear({ shoeId: o.shoeId, soleId: o.soleIds[0], heelId: o.heelIds[0] })}>Wear these</button>}
+            </li>
+          );
+        })}
+      </ul>
+      <button onClick={() => setShopping(!shopping)}>{shopping ? 'Close the shoe wall' : 'Shoe wall'}</button>
+      {shopping && (
+        <ul class="challenge-list shoe-wall">
+          {SHOES.filter((x) => x.price > 0).map((x) => {
+            const owned = shoes.owned.some((o) => o.shoeId === x.id);
+            const price = priceOf(x.brand, x.price);
+            return (
+              <li class="challenge-card" key={x.id}>
+                <div class="challenge-head">
+                  <div>
+                    <div class="ball-name">
+                      {x.brand} {x.name}
+                    </div>
+                    <div class="muted small">
+                      {x.interchangeable
+                        ? `Interchangeable: ${x.included.soles} sole${x.included.soles > 1 ? 's' : ''} and ${x.included.heels} heel${x.included.heels > 1 ? 's' : ''} in the box`
+                        : 'Fixed sole and heel'}
+                    </div>
+                  </div>
+                  <div class="challenge-best">
+                    <div class="ball-price">${price}</div>
+                    {price < x.price && <div class="muted small">staff price</div>}
+                  </div>
+                </div>
+                <p class="small">{x.description}</p>
+                <button
+                  class="primary"
+                  disabled={owned || price > s.money + (staffShoe(x.brand) ? (s.staffCredit ?? 0) : 0)}
+                  onClick={() => onBuy(x.id)}
+                >
+                  {owned ? 'You have these' : `Buy for $${price}`}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

@@ -206,6 +206,13 @@ describe('career', () => {
     expect(c.state.staffCredit).toBe(Math.round(offer.budget / 2) - credit);
     expect(c.state.money).toBe(STARTING_MONEY - (price - credit));
     expect(c.arsenalRule).toBeNull();
+    // SPI staff wear 3G shoes in events.
+    expect(c.shoeRule).toMatch(/3G/);
+    await t.pool.query(
+      `update careers set state = jsonb_set(state, '{money}', '1000') where user_id = (select id from users where email = $1)`,
+      [user],
+    );
+    expect((await api('POST', '/api/career/shoes', { shoeId: '3g-racer' }, user)).statusCode).toBe(200);
 
     // An event: the game starts with their ball, and another company's ball can't be thrown.
     expect((await api('POST', '/api/career/entry', { eventId: 'league-night' }, user)).statusCode).toBe(201);
@@ -241,5 +248,48 @@ describe('career', () => {
     expect(released.json().career.state.contract).toBeNull();
     expect(released.json().career.state.contractHistory[0]).toMatchObject({ sponsorId: offer.sponsorId, outcome: 'released' });
     expect((await api('POST', '/api/career/contract/release', {}, user)).statusCode).toBe(409);
+  });
+
+  it('shoes: rental to start; buy shoes and soles, put a setup on; SPI staff must wear 3G in events', async () => {
+    const user = 'shoes@example.com';
+    expect((await api('POST', '/api/career', { styleId: 'tweener', hand: 'right' }, user)).statusCode).toBe(201);
+    let c = await career(user);
+    expect(c.state.shoes.wearing).toEqual({ shoeId: 'house', soleId: 'house-sole', heelId: 'house-heel' });
+    await t.pool.query(
+      `update careers set state = jsonb_set(state, '{money}', '1000') where user_id = (select id from users where email = $1)`,
+      [user],
+    );
+    c = (await api('POST', '/api/career/shoes', { shoeId: 'dexter-sst-8-pro' }, user)).json().career;
+    expect(c.state.money).toBe(1000 - 190);
+    expect(c.state.shoes.wearing).toEqual({ shoeId: 'dexter-sst-8-pro', soleId: 'sst-s8', heelId: 'dex-h5' });
+    expect((await api('POST', '/api/career/shoes', { shoeId: 'dexter-sst-8-pro' }, user)).statusCode).toBe(409);
+    // A slicker sole, then wear it; a part from another shoe line doesn't fit; one you don't have can't be worn.
+    c = (await api('POST', '/api/career/shoes/part', { shoeId: 'dexter-sst-8-pro', partId: 'sst-s10' }, user)).json().career;
+    expect(c.state.money).toBe(1000 - 190 - 25);
+    expect((await api('POST', '/api/career/shoes/part', { shoeId: 'dexter-sst-8-pro', partId: 'the9-s6' }, user)).statusCode).toBe(400);
+    expect(
+      (await api('POST', '/api/career/shoes/wear', { shoeId: 'dexter-sst-8-pro', soleId: 'sst-s3', heelId: 'dex-h5' }, user)).statusCode,
+    ).toBe(422);
+    c = (await api('POST', '/api/career/shoes/wear', { shoeId: 'dexter-sst-8-pro', soleId: 'sst-s10', heelId: 'dex-h5' }, user)).json()
+      .career;
+    expect(c.state.shoes.wearing.soleId).toBe('sst-s10');
+
+    // Signed with SPI: Dexters can't be worn in events (3G can), and 3G is at staff price.
+    await t.pool.query(
+      `update careers set state = jsonb_set(state, '{level}', '3') where user_id = (select id from users where email = $1)`,
+      [user],
+    );
+    c = await career(user);
+    const spi = c.offers.find((o: { companyId: string }) => o.companyId === 'spi');
+    c = (await api('POST', '/api/career/contract', { offerId: spi.id }, user)).json().career;
+    expect(c.shoeRule).toMatch(/wear 3G shoes/);
+    expect((await api('POST', '/api/career/entry', { eventId: 'league-night' }, user)).json().error).toMatch(/./);
+    const credit = c.state.staffCredit;
+    const money = c.state.money;
+    c = (await api('POST', '/api/career/shoes', { shoeId: '3g-tour-ultra' }, user)).json().career;
+    const price = Math.round(240 * (1 - spi.discountPct / 100));
+    expect(money - c.state.money + (credit - c.state.staffCredit)).toBe(price);
+    expect(c.shoeRule).toBeNull();
+    expect(c.state.shoes.owned.find((o: { shoeId: string }) => o.shoeId === '3g-tour-ultra').soleIds).toHaveLength(4);
   });
 });
