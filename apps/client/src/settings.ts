@@ -7,6 +7,8 @@ import type { BagBall } from './game/session';
 export type SetupPlayer = PlayerSetup & { isMe?: boolean; bag?: BagBall[] };
 
 export type Quality = 'low' | 'high';
+/** Automatic: start high and step down if the device can't keep up. */
+export type QualitySetting = Quality | 'auto';
 
 export interface Settings {
   sound: boolean;
@@ -15,7 +17,7 @@ export interface Settings {
   showAimLine: boolean;
   /** Show the bowler walking up and releasing the ball. */
   showBowler: boolean;
-  quality: Quality;
+  quality: QualitySetting;
   patternId: string;
   /** Lane number (its tilt and crown), or 0 for a perfectly flat practice lane. */
   lane: number;
@@ -38,7 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showOil: false,
   showAimLine: true,
   showBowler: true,
-  quality: 'high',
+  quality: 'auto',
   patternId: 'house-40',
   lane: 0,
   centerId: 'neon-nights',
@@ -56,6 +58,9 @@ export function parseSettings(raw: string | null): Settings {
     const merged = { ...structuredClone(DEFAULT_SETTINGS), ...data };
     if (!Array.isArray(merged.players) || merged.players.length === 0) merged.players = structuredClone(DEFAULT_SETTINGS.players);
     merged.look = parseLook(merged.look);
+    // Before Automatic existed everyone had High stored without choosing it: they get Automatic.
+    if (!('qualityV2' in data)) merged.quality = merged.quality === 'low' ? 'low' : 'auto';
+    if (!['auto', 'high', 'low'].includes(merged.quality)) merged.quality = 'auto';
     return merged;
   } catch {
     return structuredClone(DEFAULT_SETTINGS);

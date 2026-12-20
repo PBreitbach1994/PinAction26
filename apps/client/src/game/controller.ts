@@ -647,6 +647,7 @@ export class GameController {
       frames: this.frames,
       settled: this.sim.isSettled(),
       ball: this.sim.ballPose()?.position ?? null,
+      render: this.scene.stats(),
     };
   }
   private frames = 0;
@@ -667,7 +668,7 @@ export class GameController {
   }
 
   /** Called once per animation frame. */
-  frame(dt: number) {
+  frame(dt: number, draw = true) {
     this.frames++;
     dt = Math.min(dt, MAX_FRAME_DT);
     const phase = game.phase.value;
@@ -715,7 +716,7 @@ export class GameController {
     this.scene.bowlerTick(dt);
     const ballPose = phase === 'rolling' ? this.sim.ballPose() : null;
     this.scene.updateCamera(dt, ballPose?.position ?? null);
-    this.scene.render();
+    if (draw) this.scene.render();
   }
 
   /**

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { account } from '../net/account';
 import { api } from '../net/api';
 import { disablePush, enablePush, pushError, pushState, refreshPush } from '../net/push';
-import { settings, updateSettings } from '../settings';
+import { settings, updateSettings, type QualitySetting } from '../settings';
 import { navigate, returnTo } from './nav';
 
 export function SettingsScreen() {
@@ -40,7 +40,8 @@ export function SettingsScreen() {
       </label>
       <label>
         Graphics
-        <select value={s.quality} onChange={(e) => updateSettings({ quality: e.currentTarget.value as 'low' | 'high' })}>
+        <select value={s.quality} onChange={(e) => updateSettings({ quality: e.currentTarget.value as QualitySetting })}>
+          <option value="auto">Automatic (best this device can do smoothly)</option>
           <option value="high">High (shadows, full alley)</option>
           <option value="low">Low (older phones and laptops)</option>
         </select>

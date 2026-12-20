@@ -11,6 +11,7 @@ import { sound } from './audio';
 import { refreshAccount, startSync } from './net/account';
 import { live, liveRoom, type LiveShot } from './net/live';
 import { setUpApp } from './net/install';
+import { Governor } from './render/governor';
 import './styles.css';
 
 const controller = signal<GameController | null>(null);
@@ -21,6 +22,10 @@ function Root() {
 }
 render(<Root />, document.getElementById('ui')!);
 setUpApp();
+
+let governor = new Governor('auto');
+let governorFor: string | null = null;
+let toldLow = false;
 
 async function boot() {
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -36,7 +41,13 @@ async function boot() {
   effect(() => {
     const s = settings.value;
     sound.setEnabled(s.sound, s.volume);
-    scene.setQuality(s.quality);
+    // A new graphics choice starts the governor again; other settings leave it where it is.
+    if (s.quality !== governorFor) {
+      governorFor = s.quality;
+      governor = new Governor(s.quality);
+    }
+    const step = governor.current;
+    scene.setQuality(step.quality, step.scale);
     scene.setBowlerVisible(s.showBowler);
     ctl.refreshView();
   });
@@ -47,8 +58,22 @@ async function boot() {
   void refreshAccount();
 
   let last = performance.now();
+  // Behind the menus the lane is barely visible: redraw it about once a second
+  // instead of every frame (the game itself keeps running).
+  let lastDraw = 0;
   const loop = (now: number) => {
-    ctl.frame((now - last) / 1000);
+    const draw = screen.value === 'game' || now - lastDraw > 1000;
+    // Too slow while bowling? Step the graphics down (see render/governor.ts).
+    const change = governor.frame(now - last, screen.value === 'game');
+    if (change) {
+      scene.setQuality(change.quality, change.scale);
+      if (change.quality === 'low' && settings.value.quality === 'auto' && !toldLow) {
+        toldLow = true;
+        game.notice.value = 'Graphics lowered to keep the game smooth on this device (Settings > Graphics to change).';
+      }
+    }
+    ctl.frame((now - last) / 1000, draw);
+    if (draw) lastDraw = now;
     last = now;
     requestAnimationFrame(loop);
   };
@@ -63,7 +88,7 @@ async function boot() {
   window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 
   if (new URLSearchParams(location.search).has('debug'))
-    (window as unknown as { __pinaction: unknown }).__pinaction = { info: () => ctl.debugInfo() };
+    (window as unknown as { __pinaction: unknown }).__pinaction = { info: () => ctl.debugInfo(), scene };
   // Live games: other bowlers' shots go to the controller, and the game starts
   // on every device when the host starts it (or straight away on rejoining).
   let history: LiveShot[] = [];

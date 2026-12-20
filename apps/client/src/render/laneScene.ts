@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   APPROACH_LENGTH,
   ARROWS_DISTANCE,
@@ -55,7 +56,7 @@ export class LaneScene {
   private trail: THREE.Mesh;
   private oilMesh: THREE.Mesh;
   private oilTexture: THREE.DataTexture;
-  private neighbours = new THREE.Group();
+  private neighbours: THREE.Group;
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private laneLights: THREE.PointLight[] = [];
@@ -118,9 +119,12 @@ export class LaneScene {
     this.scene.add(spot, spot.target);
 
     this.scene.add(this.buildLane(true, 0));
+    const others = new THREE.Group();
     for (let i = 1; i <= NEIGHBOURS; i++) {
-      for (const s of [-1, 1]) this.neighbours.add(this.buildLane(false, s * i));
+      for (const s of [-1, 1]) others.add(this.buildLane(false, s * i));
     }
+    // The other lanes never move: draw them as a few merged meshes instead of ~80 separate ones.
+    this.neighbours = mergeStatic(others);
     this.scene.add(this.neighbours);
     this.setCenter('neon-nights');
 
@@ -204,9 +208,12 @@ export class LaneScene {
   private buildLane(active: boolean, offset: number): THREE.Group {
     const group = new THREE.Group();
     group.position.x = offset * LANE_PITCH;
+    // Only the lane you bowl on gets the (costly) glossy finish; the others are plain.
     const lane = new THREE.Mesh(
       new THREE.PlaneGeometry(LANE_WIDTH, LANE_TEX_LENGTH),
-      new THREE.MeshPhysicalMaterial({ map: sharedLaneTexture(), roughness: 0.12, clearcoat: 0.8, clearcoatRoughness: 0.06 }),
+      active
+        ? new THREE.MeshPhysicalMaterial({ map: sharedLaneTexture(), roughness: 0.12, clearcoat: 0.8, clearcoatRoughness: 0.06 })
+        : sharedFarLaneMaterial(),
     );
     lane.rotation.x = -Math.PI / 2;
     lane.position.z = -LANE_TEX_LENGTH / 2;
@@ -258,7 +265,7 @@ export class LaneScene {
     group.add(curtain);
     if (!active) {
       // Static pins on neighbouring lanes.
-      const pins = new THREE.InstancedMesh(pinGeometry(), new THREE.MeshStandardMaterial({ map: pinTextureShared(), roughness: 0.3 }), 10);
+      const pins = new THREE.InstancedMesh(sharedFarPinGeometry(), sharedFarPinMaterial(), 10);
       const m = new THREE.Matrix4();
       PIN_SPOTS.forEach((s, i) => pins.setMatrixAt(i, m.makeTranslation(s.x, 0, s.z)));
       group.add(pins);
@@ -284,7 +291,8 @@ export class LaneScene {
     this.scene.environmentIntensity = t.envIntensity;
     this.hemi.color.set(t.hemi.sky);
     this.hemi.groundColor.set(t.hemi.ground);
-    this.hemi.intensity = t.hemi.intensity;
+    this.hemiBase = t.hemi.intensity;
+    this.hemi.intensity = t.hemi.intensity * (this.quality === 'high' ? 1 : 1.8);
     for (const l of this.laneLights) {
       l.color.set(t.laneLight.color);
       l.intensity = t.laneLight.intensity;
@@ -304,13 +312,23 @@ export class LaneScene {
     if (this.ball) this.renderer.compile(this.scene, this.camera);
   }
 
-  setQuality(q: Quality) {
+  /** Multiplies the screen's pixel ratio (the graphics governor lowers it on slow devices). */
+  private resolutionScale = 1;
+  /** The center's sky light (before Low brightens it). */
+  private hemiBase = 0.45;
+
+  setQuality(q: Quality, resolutionScale = this.resolutionScale) {
     this.quality = q;
+    this.resolutionScale = resolutionScale;
     this.center?.setNeighboursVisible(q === 'high');
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 2 : 1));
+    // Very sharp screens (phones at 3x) would draw nine times the pixels: 1.5x looks the same at a fraction of the cost.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 1.5 : 1) * resolutionScale);
     this.renderer.shadowMap.enabled = q === 'high';
     this.neighbours.visible = q === 'high';
     this.sun.castShadow = q === 'high';
+    // Low: no lights along the lane (each one costs on every pixel); the sky light makes up for them.
+    for (const l of this.laneLights) l.visible = q === 'high';
+    this.hemi.intensity = this.hemiBase * (q === 'high' ? 1 : 1.8);
   }
 
   resize(width: number, height: number) {
@@ -353,6 +371,25 @@ export class LaneScene {
       this.ball.visible = true;
       this.ball.position.copy(this.bowler.ballPosition(this.handTmp, BALL_RADIUS));
     }
+  }
+
+  /** What the last frame drew (for ?debug). */
+  stats() {
+    const r = this.renderer.info.render;
+    let lights = 0;
+    let meshes = 0;
+    this.scene.traverse((o) => {
+      if ((o as THREE.Light).isLight && o.visible) lights++;
+      if ((o as THREE.Mesh).isMesh && o.visible) meshes++;
+    });
+    return {
+      calls: r.calls,
+      triangles: r.triangles,
+      lights,
+      meshes,
+      pixelRatio: this.renderer.getPixelRatio(),
+      shadows: this.renderer.shadowMap.enabled,
+    };
   }
 
   setBowlerLook(look: BowlerLook) {
@@ -506,9 +543,13 @@ function ribbon(points: Vec3[], width: number, dashed: boolean): THREE.BufferGeo
 }
 
 /** Lathe geometry from the pin profile, sampled evenly by height so texture v maps to height. */
-function pinGeometry(): THREE.LatheGeometry {
+/**
+ * The pin's shape. `samples` profile points up its height and `segments`
+ * round it: the defaults are plenty for the pins you bowl at (a few hundred
+ * triangles each); the pins on the other lanes, always far away, use fewer.
+ */
+function pinGeometry(samples = 30, segments = 20): THREE.LatheGeometry {
   const pts: THREE.Vector2[] = [];
-  const samples = 48;
   const prof = PIN_PROFILE_IN.filter(([, r], i) => i > 0 || r > 0);
   for (let i = 0; i <= samples; i++) {
     const h = (i / samples) * 15;
@@ -527,10 +568,84 @@ function pinGeometry(): THREE.LatheGeometry {
     pts.push(new THREE.Vector2(Math.max(r, i === 0 ? 0.9 : 0.02) * IN, h * IN));
   }
   pts.unshift(new THREE.Vector2(0, 0));
-  return new THREE.LatheGeometry(pts, 32);
+  return new THREE.LatheGeometry(pts, segments);
+}
+
+/**
+ * Bakes a group of static meshes into one mesh per material (and one
+ * instanced mesh per instanced geometry): the same picture with far fewer
+ * draw calls, which is what costs most on modest devices.
+ */
+export function mergeStatic(group: THREE.Group): THREE.Group {
+  group.updateMatrixWorld(true);
+  const byMaterial = new Map<THREE.Material, { geometries: THREE.BufferGeometry[]; receive: boolean; cast: boolean }>();
+  const instanced = new Map<
+    THREE.BufferGeometry,
+    { material: THREE.Material; matrices: THREE.Matrix4[]; cast: boolean; receive: boolean }
+  >();
+  const m = new THREE.Matrix4();
+  group.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh) {
+      const entry = instanced.get(o.geometry) ?? {
+        material: o.material as THREE.Material,
+        matrices: [],
+        cast: o.castShadow,
+        receive: o.receiveShadow,
+      };
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, m);
+        entry.matrices.push(new THREE.Matrix4().multiplyMatrices(o.matrixWorld, m));
+      }
+      instanced.set(o.geometry, entry);
+    } else if (o instanceof THREE.Mesh && !Array.isArray(o.material)) {
+      const g = o.geometry.clone();
+      g.applyMatrix4(o.matrixWorld);
+      for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+      const entry = byMaterial.get(o.material) ?? { geometries: [], receive: false, cast: false };
+      entry.geometries.push(g);
+      entry.receive ||= o.receiveShadow;
+      entry.cast ||= o.castShadow;
+      byMaterial.set(o.material, entry);
+    }
+  });
+  const out = new THREE.Group();
+  for (const [material, e] of byMaterial) {
+    const indexed = e.geometries.filter((g) => g.index);
+    const plain = e.geometries.filter((g) => !g.index);
+    for (const list of [indexed, plain]) {
+      if (!list.length) continue;
+      const merged = mergeGeometries(list);
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, material);
+      mesh.receiveShadow = e.receive;
+      mesh.castShadow = e.cast;
+      out.add(mesh);
+    }
+    for (const g of e.geometries) g.dispose();
+  }
+  for (const [geometry, e] of instanced) {
+    const mesh = new THREE.InstancedMesh(geometry, e.material, e.matrices.length);
+    e.matrices.forEach((mat, i) => mesh.setMatrixAt(i, mat));
+    mesh.castShadow = e.cast;
+    mesh.receiveShadow = e.receive;
+    out.add(mesh);
+  }
+  return out;
 }
 
 // Shared resources (built once, reused by every lane).
+let farPinGeometry: THREE.LatheGeometry | null = null;
+let farPinMaterial: THREE.MeshStandardMaterial | null = null;
+let farLaneMaterial: THREE.MeshStandardMaterial | null = null;
+function sharedFarPinGeometry() {
+  return (farPinGeometry ??= pinGeometry(16, 10));
+}
+function sharedFarPinMaterial() {
+  return (farPinMaterial ??= new THREE.MeshStandardMaterial({ map: pinTextureShared(), roughness: 0.3 }));
+}
+function sharedFarLaneMaterial() {
+  return (farLaneMaterial ??= new THREE.MeshStandardMaterial({ map: sharedLaneTexture(), roughness: 0.25 }));
+}
 let laneTex: THREE.Texture | null = null;
 let approachTex: THREE.Texture | null = null;
 let pinTex: THREE.Texture | null = null;
