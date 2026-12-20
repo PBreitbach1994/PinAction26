@@ -64,7 +64,11 @@ describe('sign-in', () => {
     const res = await off.app.inject({ method: 'GET', url: '/api/me', headers: { 'x-test-user': ME } });
     expect(res.statusCode).toBe(401);
     expect(res.json().error).toMatch(/not set up/);
-    expect((await off.app.inject({ method: 'GET', url: '/api/health' })).json()).toMatchObject({ ok: true, signIn: false, version: 'unknown' });
+    expect((await off.app.inject({ method: 'GET', url: '/api/health' })).json()).toMatchObject({
+      ok: true,
+      signIn: false,
+      version: 'unknown',
+    });
     await off.close();
   });
 
