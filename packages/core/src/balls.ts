@@ -42,6 +42,8 @@ export interface BallSpec {
   /** Price in the career pro shop. */
   price?: number;
   sourceUrl?: string;
+  /** Where the published specs came from: the maker, or a retailer when the maker publishes none. */
+  specFrom?: 'manufacturer' | 'retailer';
 }
 
 /**

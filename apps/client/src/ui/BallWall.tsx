@@ -21,12 +21,20 @@ export function BallWall({
   const [brand, setBrand] = useState('all');
   const [cover, setCover] = useState<'all' | Coverstock>('all');
   const [sort, setSort] = useState<'brand' | 'hook' | 'price'>('brand');
+  const [query, setQuery] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   /** Balls picked for the test drive (up to three), and whether it's showing. */
   const [drive, setDrive] = useState<string[]>([]);
   const [driving, setDriving] = useState(false);
   const brands = useMemo(() => [...new Set(BALLS.map((b) => b.brand))].sort(), []);
-  const list = BALLS.filter((b) => (brand === 'all' || b.brand === brand) && (cover === 'all' || b.coverstock === cover)).sort((a, b) =>
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (b: (typeof BALLS)[number]) => {
+    const text = `${b.brand} ${b.name} ${b.coreName ?? ''} ${b.coverstockName ?? ''}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  };
+  const list = BALLS.filter(
+    (b) => (brand === 'all' || b.brand === brand) && (cover === 'all' || b.coverstock === cover) && matches(b),
+  ).sort((a, b) =>
     sort === 'hook'
       ? hookRating(b) - hookRating(a)
       : sort === 'price'
@@ -53,6 +61,13 @@ export function BallWall({
         </div>
       )}
       <div class="filters">
+        <input
+          type="search"
+          value={query}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+          placeholder="Search balls"
+          aria-label="Search balls"
+        />
         <select value={brand} onChange={(e) => setBrand(e.currentTarget.value)} aria-label="Brand">
           <option value="all">All brands</option>
           {brands.map((b) => (
@@ -102,7 +117,7 @@ export function BallWall({
                   <SpecTable ball={b} />
                   {b.sourceUrl && (
                     <a class="small" href={b.sourceUrl} target="_blank" rel="noopener noreferrer">
-                      Specs source
+                      {b.specFrom === 'retailer' ? 'Specs source (retailer: the maker publishes none)' : 'Specs source'}
                     </a>
                   )}
                   <button

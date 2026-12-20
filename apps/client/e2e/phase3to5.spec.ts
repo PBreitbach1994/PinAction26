@@ -6,7 +6,9 @@ test('the ball wall shows real balls with their published specs', async ({ page 
   await openGame(page);
   await page.getByRole('button', { name: /Ball wall/ }).click();
   await page.getByLabel('Brand').selectOption('Storm');
-  await page.getByRole('button', { name: /Ion Max/ }).click();
+  await page.getByLabel('Search balls').fill('ion max');
+  await expect(page.getByText('2 balls', { exact: true })).toBeVisible(); // Ion Max and Ion Max Pearl
+  await page.getByRole('button', { name: /Ion Max(?! Pearl)/ }).click();
   const card = page.locator('.ball-card.open');
   await expect(card).toContainText('2.470');
   await expect(card).toContainText('0.055');

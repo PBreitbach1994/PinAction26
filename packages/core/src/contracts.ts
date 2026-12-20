@@ -19,7 +19,7 @@ import { NATIONAL_LEVEL, REGIONAL_LEVEL, tourAccess } from './tours';
  *     Player and Rookie of the Year;
  *   - at the Pro level, a retainer paid at the end of each season.
  * In return it is exclusive: in career events only the company's balls can be
- * thrown (spare ball included, unless the company makes no plastic ball),
+ * thrown (spare ball included, unless the company makes no plastic ball; all do today),
  * and at least half of the company balls in your bag must be your primary
  * brand. Finish the contract with its target average and the company offers
  * to renew, at a higher level if you've earned it.

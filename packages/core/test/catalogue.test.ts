@@ -5,7 +5,8 @@ import { makeSim, TWEENER } from './helpers';
 describe('ball catalogue', () => {
   it('has unique ids and sane published specs with sources', () => {
     expect(new Set(BALLS.map((b) => b.id)).size).toBe(BALLS.length);
-    expect(CATALOGUE.length).toBeGreaterThanOrEqual(40);
+    expect(CATALOGUE.length).toBeGreaterThanOrEqual(150);
+    expect(CATALOGUE.filter((b) => b.specFrom === 'retailer').length).toBeLessThan(5);
     for (const b of CATALOGUE) {
       expect(b.rg, b.id).toBeGreaterThanOrEqual(2.4);
       expect(b.rg, b.id).toBeLessThanOrEqual(2.85);

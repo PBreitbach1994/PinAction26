@@ -5,6 +5,7 @@ import {
   arsenalRule,
   ballAllowed,
   COMPANIES,
+  makesPlastic,
   contractMidSeason,
   contractOffers,
   contractSeasonEnd,
@@ -87,9 +88,12 @@ describe('a contract', () => {
     expect(ballAllowed(s.contract, ball('Storm', true))).toBe(true);
     expect(ballAllowed(s.contract, ball('Brunswick', true))).toBe(false); // SPI makes its own spare balls
     expect(ballAllowed(null, ball('Hammer'))).toBe(true);
-    // Motiv makes no plastic ball: any spare ball is allowed.
-    expect(ballAllowed({ companyId: 'motiv' }, ball('Brunswick', true))).toBe(true);
+    // Motiv makes its own spare ball (the Aspire), so other brands' spare balls are out.
+    expect(ballAllowed({ companyId: 'motiv' }, ball('Brunswick', true))).toBe(false);
+    expect(ballAllowed({ companyId: 'motiv' }, ball('Motiv', true))).toBe(true);
     expect(ballAllowed({ companyId: 'motiv' }, ball('Storm'))).toBe(false);
+    // Every company makes a spare ball today; if one didn't, any spare ball would be allowed.
+    for (const c of COMPANIES) expect(makesPlastic(c), c.id).toBe(true);
   });
 
   it('at least half of the company balls in the bag must be the primary brand', () => {
