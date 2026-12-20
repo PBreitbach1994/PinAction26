@@ -4,6 +4,7 @@ import type { Replayer } from '../src/replayer';
 import { buildApp } from '../src/app';
 import type { Authenticator } from '../src/auth';
 import { Push, type PushSender } from '../src/push';
+import type { Updates } from '../src/updates';
 import { migrate } from '../src/db';
 
 /** A server that is already running PostgreSQL (CI service container or local docker). */
@@ -43,7 +44,7 @@ export const CONFIG_ADMIN = 'boss@example.com';
 export async function createTestApp(
   signInConfigured = true,
   playerList = false,
-  extra: { liveForfeitAfterMs?: number; replayer?: Replayer; recordsCacheMs?: number; pushSender?: PushSender } = {},
+  extra: { liveForfeitAfterMs?: number; replayer?: Replayer; recordsCacheMs?: number; pushSender?: PushSender; updates?: Updates } = {},
 ) {
   const db = await createTestDb();
   const { pushSender, ...rest } = extra;

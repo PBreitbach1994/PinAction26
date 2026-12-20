@@ -3,7 +3,9 @@ import { openGame } from './helpers';
 
 test('an admin adds, promotes and removes players', async ({ page }) => {
   await openGame(page, { user: 'admin@test.local' });
-  await page.getByRole('button', { name: 'Admin: player list' }).click();
+  await page.getByRole('button', { name: 'Admin: updates & player list' }).click();
+  // The Updates panel (off here: the test server has no updater folder).
+  await expect(page.locator('.updates')).toContainText('Updates');
   const unique = Math.random().toString(36).slice(2, 8);
   const a = `amy-${unique}@test.local`;
   const b = `bob-${unique}@test.local`;
@@ -24,7 +26,7 @@ test('an admin adds, promotes and removes players', async ({ page }) => {
 test('people who are not admins do not see the admin screen', async ({ page }) => {
   await openGame(page);
   await expect(page.getByRole('button', { name: 'My stats' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Admin: player list' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Admin: updates & player list' })).toHaveCount(0);
 });
 
 test('someone signed in but not on the list is told so and cannot start a game', async ({ page }) => {

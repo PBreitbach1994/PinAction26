@@ -241,3 +241,5 @@ export const pushSubscriptionSchema = z
 export const pushEndpointSchema = z.object({ endpoint: z.string().max(1000) }).strict();
 
 export const signContractSchema = z.object({ offerId: z.string().min(1).max(80) }).strict();
+
+export const updateRequestSchema = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/) }).strict();

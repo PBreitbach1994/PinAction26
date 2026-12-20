@@ -83,7 +83,7 @@ test('career pro shop sells balls for prize money', async ({ page }) => {
 
 test('admins see whether Cloudflare sync is on', async ({ page }) => {
   await openGame(page, { user: 'admin@test.local' });
-  await page.getByRole('button', { name: 'Admin: player list' }).click();
+  await page.getByRole('button', { name: 'Admin: updates & player list' }).click();
   await expect(page.getByText('Cloudflare sync is off')).toBeVisible();
 });
 

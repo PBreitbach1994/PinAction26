@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { account } from '../net/account';
 import { api, parseEmails, type CloudflareStatus, type Member } from '../net/api';
+import { Updates } from './Updates';
 import { navigate } from './nav';
 
 /** Admins: who may play, and who else can manage the list. */
@@ -59,6 +60,7 @@ export function Admin() {
 
   return (
     <div class="screen admin">
+      <Updates />
       <h2>Player list</h2>
       <p class="muted">
         {playerList

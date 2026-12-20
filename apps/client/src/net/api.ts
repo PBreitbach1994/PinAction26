@@ -140,6 +140,38 @@ export interface TournamentSummary {
   joined: boolean;
   champion: string | null;
 }
+export interface UpdateVersion {
+  sha: string;
+  short: string;
+  message: string;
+  author: string;
+  date: string;
+  quickChecks: 'passed' | 'running' | 'failed' | 'none';
+  browserTests: 'passed' | 'running' | 'failed' | 'none';
+  isCurrent: boolean;
+  installable: boolean;
+}
+
+export interface UpdateStatus {
+  enabled: boolean;
+  current: string;
+  repo: string;
+  updaterInstalled: boolean;
+  previous: string | null;
+  error: string | null;
+  versions: UpdateVersion[];
+  job: {
+    state: 'queued' | 'running' | 'succeeded' | 'failed';
+    sha: string;
+    previous: string | null;
+    requestedBy: string | null;
+    startedAt: string | null;
+    finishedAt: string | null;
+    message: string | null;
+    log: string[];
+  } | null;
+}
+
 export interface RecordEntry {
   name: string;
   score: number;
@@ -378,6 +410,8 @@ export const api = {
   pushSubscribe: (sub: PushSubscriptionJSON) => request<void>('POST', '/api/push/subscribe', sub),
   pushUnsubscribe: (endpoint: string) => request<void>('POST', '/api/push/unsubscribe', { endpoint }),
   pushTest: () => request<{ sent: number }>('POST', '/api/push/test'),
+  updates: () => request<UpdateStatus>('GET', '/api/admin/updates'),
+  requestUpdate: (sha: string) => request<UpdateStatus>('POST', '/api/admin/updates', { sha }),
   records: () => request<HouseRecords>('GET', '/api/records'),
   liveRooms: () => request<{ rooms: WatchableRoom[] }>('GET', '/api/live/rooms').then((r) => r.rooms),
   replay: (id: string) => request<{ replay: Replay }>('GET', `/api/games/${id}/replay`).then((r) => r.replay),

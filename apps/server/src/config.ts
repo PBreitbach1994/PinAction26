@@ -29,6 +29,14 @@ const schema = z.object({
   CF_ACCOUNT_ID: z.string().default(''),
   CF_ACCESS_POLICY_ID: z.string().default(''),
   CF_ACCESS_LIST_ID: z.string().default(''),
+  /** The git commit this build is from (set by deploy/update.sh). */
+  APP_VERSION: z.string().default('unknown'),
+  /** The folder shared with the host's updater (in-game updates); empty turns them off. */
+  DEPLOY_DIR: z.string().default(''),
+  /** Where updates come from (owner/name on GitHub). */
+  UPDATE_REPO: z.string().default('PBreitbach1994/PinAction26'),
+  /** Optional: a GitHub token for more API calls an hour (not needed for a public repo). */
+  GITHUB_TOKEN: z.string().default(''),
 });
 
 export type Config = z.infer<typeof schema> & {

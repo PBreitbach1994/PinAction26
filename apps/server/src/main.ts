@@ -6,6 +6,7 @@ import { createPool, migrate } from './db';
 import { workerReplayer } from './replayer';
 import { CloudflareSync, cloudflareListClient, cloudflarePolicyClient } from './cloudflare';
 import { leagueWeekNotices, Push } from './push';
+import { Updates } from './updates';
 
 async function main() {
   const config = loadConfig();
@@ -76,7 +77,16 @@ async function main() {
   leagueTick();
   setInterval(leagueTick, 10 * 60_000).unref();
 
+  const updates = new Updates({
+    dir: config.DEPLOY_DIR || null,
+    version: config.APP_VERSION,
+    repo: config.UPDATE_REPO,
+    githubToken: config.GITHUB_TOKEN || undefined,
+  });
+
   const app = buildApp({
+    updates,
+    version: config.APP_VERSION,
     push,
     replayer,
     cloudflare,

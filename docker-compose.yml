@@ -27,6 +27,12 @@ services:
       CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:-}
       CF_ACCESS_POLICY_ID: ${CF_ACCESS_POLICY_ID:-}
       CF_ACCESS_LIST_ID: ${CF_ACCESS_LIST_ID:-}
+      # In-game updates (see deploy/updater): the version running and the folder shared with the updater.
+      APP_VERSION: ${APP_VERSION:-unknown}
+      DEPLOY_DIR: /deploy
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    volumes:
+      - ./deploy-requests:/deploy
     depends_on:
       db:
         condition: service_healthy

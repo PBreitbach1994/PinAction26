@@ -25,6 +25,49 @@ add CF_ACCESS_POLICY_ID ''
 add CF_ACCESS_LIST_ID ''
 mkdir -p backups
 
+# The version being built (shown in the Admin screen, used by in-game updates).
+APP_VERSION="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+export APP_VERSION
+
+# In-game updates: a folder shared with the game server for update requests
+# and progress (the server runs as uid 1000 in its container), and, where this
+# runs as root under systemd (the CT), the updater that acts on them.
+mkdir -p deploy-requests
+if [ "$(id -u)" = 0 ]; then
+  chown 1000:1000 deploy-requests
+  chmod 770 deploy-requests
+else
+  chmod 777 deploy-requests
+fi
+if [ "$(id -u)" = 0 ] && [ -d /run/systemd/system ]; then
+  app_dir="$(pwd)"
+  cat >/etc/systemd/system/pinaction26-updater.service <<UNIT
+[Unit]
+Description=PinAction26 in-game update
+After=docker.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=45min
+ExecStart=/bin/sh -c 'install -m 700 ${app_dir}/deploy/updater/apply-update.sh /run/pinaction26-apply-update.sh && exec /bin/bash /run/pinaction26-apply-update.sh ${app_dir}'
+UNIT
+  cat >/etc/systemd/system/pinaction26-updater.path <<UNIT
+[Unit]
+Description=PinAction26 in-game updates (watches for requests from the game)
+
+[Path]
+PathExists=${app_dir}/deploy-requests/request.json
+Unit=pinaction26-updater.service
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now pinaction26-updater.path >/dev/null 2>&1
+  echo "$APP_VERSION" >deploy-requests/updater-installed
+  chown 1000:1000 deploy-requests/updater-installed
+fi
+
 profile=()
 if grep -q '^TUNNEL_TOKEN=.' .env; then profile=(--profile tunnel); fi
 

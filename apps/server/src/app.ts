@@ -7,7 +7,8 @@ import { LiveRooms } from './live';
 import { inlineReplayer, type Replayer } from './replayer';
 import { onlineTodo } from './todo';
 import { notify, Push } from './push';
-import { joinLeagueSchema, signContractSchema, pushSubscriptionSchema, pushEndpointSchema } from './schemas';
+import { Updates } from './updates';
+import { joinLeagueSchema, signContractSchema, updateRequestSchema, pushSubscriptionSchema, pushEndpointSchema } from './schemas';
 import { honorsAndStats, houseRecords } from './honors';
 import { ZodError } from 'zod';
 import type { Authenticator } from './auth';
@@ -67,6 +68,10 @@ export interface AppOptions {
   cloudflare?: CloudflareSync;
   /** Turn notifications (browser push). */
   push?: Push;
+  /** In-game updates (Admin screen). */
+  updates?: Updates;
+  /** The version (git commit) running. */
+  version?: string;
   /** How long a live game waits for a disconnected bowler before counting their balls as misses. */
   liveForfeitAfterMs?: number;
   /** How long the house records are cached (tests use 0). */
@@ -117,7 +122,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.get('/api/health', async () => {
     await opts.pool.query('select 1');
-    return { ok: true, signIn: opts.signInConfigured };
+    return { ok: true, signIn: opts.signInConfigured, version: opts.version ?? 'unknown' };
   });
 
   // When only /api is behind Cloudflare Access, the page links here to sign
@@ -130,6 +135,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = await requireUser(req);
     const body = updateMeSchema.parse(req.body);
     return { user: { ...(await updateUser(opts.pool, user.id, body)), admin: user.admin } };
+  });
+
+  // --- Admin: in-game updates ---
+  const updates = opts.updates ?? new Updates({ dir: null, version: opts.version ?? 'unknown', repo: 'PBreitbach1994/PinAction26' });
+  app.get('/api/admin/updates', async (req) => {
+    await requireAdmin(req);
+    return updates.status();
+  });
+  app.post('/api/admin/updates', async (req, reply) => {
+    const user = await requireAdmin(req);
+    await updates.request(updateRequestSchema.parse(req.body).sha, user.email);
+    return reply.status(202).send(await updates.status());
   });
 
   // --- Admin: the player list ---
