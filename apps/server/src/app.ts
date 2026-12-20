@@ -8,6 +8,7 @@ import { inlineReplayer, type Replayer } from './replayer';
 import { onlineTodo } from './todo';
 import { notify, Push } from './push';
 import { Updates } from './updates';
+import { Health } from './health';
 import { joinLeagueSchema, signContractSchema, updateRequestSchema, pushSubscriptionSchema, pushEndpointSchema } from './schemas';
 import { honorsAndStats, houseRecords } from './honors';
 import { ZodError } from 'zod';
@@ -82,12 +83,18 @@ export interface AppOptions {
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
-  const replayer = opts.replayer ?? inlineReplayer();
+  const health = new Health();
+  const replayer = health.timed(opts.replayer ?? inlineReplayer());
   const app = Fastify({
     logger: opts.logger ? { level: 'info', redact: ['req.headers.cookie', 'req.headers["cf-access-jwt-assertion"]'] } : false,
     bodyLimit: 64 * 1024,
     // nginx (and Cloudflare in front of it) proxy every request.
     trustProxy: true,
+  });
+  // How long each kind of call takes (Admin > Server health).
+  app.addHook('onResponse', async (req, reply) => {
+    const route = req.routeOptions?.url;
+    if (route) health.requests.add(`${req.method} ${route}`, reply.elapsedTime);
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -135,6 +142,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = await requireUser(req);
     const body = updateMeSchema.parse(req.body);
     return { user: { ...(await updateUser(opts.pool, user.id, body)), admin: user.admin } };
+  });
+
+  app.get('/api/admin/health', async (req) => {
+    await requireAdmin(req);
+    return health.report(opts.pool);
   });
 
   // --- Admin: in-game updates ---

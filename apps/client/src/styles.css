@@ -1809,3 +1809,10 @@ canvas.test-drive-lane {
 .update-versions li {
   gap: 0.75rem;
 }
+
+.server-health summary h3 {
+  display: inline;
+}
+.server-health summary {
+  cursor: pointer;
+}

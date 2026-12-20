@@ -132,4 +132,18 @@ describe('in-game updates', () => {
     await expect(off.request(sha('b'), 'x')).rejects.toThrow(/off/);
     expect((await app.inject({ method: 'GET', url: '/api/health' })).json()).toHaveProperty('version');
   });
+
+  it('server health: load, memory, database times and the slowest calls (admins only)', async () => {
+    await app.inject({ method: 'GET', url: '/api/me', headers: { 'x-test-user': CONFIG_ADMIN } });
+    const r = await app.inject({ method: 'GET', url: '/api/admin/health', headers: { 'x-test-user': CONFIG_ADMIN } });
+    expect(r.statusCode).toBe(200);
+    const h = r.json();
+    expect(h).toMatchObject({ cpus: expect.any(Number), dbPingMs: expect.any(Number), dbWriteMs: expect.any(Number) });
+    expect(h.load).toHaveLength(3);
+    expect(h.memory.serverMb).toBeGreaterThan(0);
+    expect(h.slowest.map((x: { key: string }) => x.key)).toContain('GET /api/me');
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/admin/health', headers: { 'x-test-user': 'someone@example.com' } })).statusCode,
+    ).toBe(403);
+  });
 });

@@ -140,6 +140,24 @@ export interface TournamentSummary {
   joined: boolean;
   champion: string | null;
 }
+export interface Timing {
+  count: number;
+  p50: number | null;
+  p95: number | null;
+  max: number | null;
+}
+
+export interface ServerHealth {
+  uptimeMin: number;
+  cpus: number;
+  load: number[];
+  memory: { serverMb: number; machineFreeMb: number; machineTotalMb: number };
+  dbPingMs: number;
+  dbWriteMs: number;
+  ballCheck: Timing;
+  slowest: (Timing & { key: string })[];
+}
+
 export interface UpdateVersion {
   sha: string;
   short: string;
@@ -410,6 +428,7 @@ export const api = {
   pushSubscribe: (sub: PushSubscriptionJSON) => request<void>('POST', '/api/push/subscribe', sub),
   pushUnsubscribe: (endpoint: string) => request<void>('POST', '/api/push/unsubscribe', { endpoint }),
   pushTest: () => request<{ sent: number }>('POST', '/api/push/test'),
+  serverHealth: () => request<ServerHealth>('GET', '/api/admin/health'),
   updates: () => request<UpdateStatus>('GET', '/api/admin/updates'),
   requestUpdate: (sha: string) => request<UpdateStatus>('POST', '/api/admin/updates', { sha }),
   records: () => request<HouseRecords>('GET', '/api/records'),

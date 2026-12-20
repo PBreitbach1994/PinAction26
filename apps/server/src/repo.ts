@@ -226,6 +226,32 @@ function canonical(v: unknown): string {
  * Retrying a ball that was already saved is harmless.
  */
 async function addRollWithAccess(pool: Pool, access: Access, gameId: string, input: AddRoll, replayer?: Replayer) {
+  // The physics check takes a fraction of a second (more on a small machine).
+  // Run it before taking the game's lock, so saving holds the database for
+  // milliseconds, not the whole replay. Balls are saved strictly in order, so
+  // if the game still has the same number of balls once locked, the replay
+  // is still the right one; otherwise it is done again under the lock.
+  let replayed: { forBalls: number; record: ShotRecord } | null = null;
+  if (input.throw && replayer) {
+    const pre = await loadGame(pool, access, gameId, false);
+    if (pre.game.status === 'in_progress' && input.seq === pre.rolls.length) {
+      const setups = pre.players.map(toSetup);
+      const next = Match.restore(setups, pre.game.pattern_id, pre.rolls, { pair: pre.game.pair }).nextBall();
+      if (next) {
+        const why = implausibleThrow(input.throw, setups[next.playerIndex], { career: !!pre.game.career_entry_id });
+        if (why) throw new HttpError(422, `Throw refused: ${why}`);
+        const record = await replayer.replay({
+          setups,
+          patternId: pre.game.pattern_id,
+          records: pre.rolls,
+          lane: pre.game.lane,
+          pair: pre.game.pair,
+          throw: input.throw,
+        });
+        replayed = { forBalls: pre.rolls.length, record: normaliseRecord(record) };
+      }
+    }
+  }
   return transaction(pool, async (c) => {
     const { game, players, rolls, throws } = await loadGame(c, access, gameId, true);
     const ownerId = game.owner_id;
@@ -267,9 +293,19 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
         );
         if (!owns) throw new HttpError(422, 'Throw refused: that ball (with that layout and surface) is not in your arsenal');
       }
-      record = normaliseRecord(
-        await replayer.replay({ setups, patternId: game.pattern_id, records: rolls, lane: game.lane, pair: game.pair, throw: input.throw }),
-      );
+      record =
+        replayed && replayed.forBalls === rolls.length
+          ? replayed.record
+          : normaliseRecord(
+              await replayer.replay({
+                setups,
+                patternId: game.pattern_id,
+                records: rolls,
+                lane: game.lane,
+                pair: game.pair,
+                throw: input.throw,
+              }),
+            );
       verified = true;
     }
     const corrected = verified && canonical(record) !== canonical(deviceRecord);
