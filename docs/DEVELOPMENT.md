@@ -18,6 +18,9 @@ The server needs PostgreSQL. The quickest way is Docker:
 docker run -d --name pinaction-db -p 5432:5432 -e POSTGRES_USER=pinaction -e POSTGRES_PASSWORD=test postgres:17-alpine
 ```
 
+If Docker Hub refuses with a rate limit, use the mirror image
+`public.ecr.aws/docker/library/postgres:17-alpine` instead.
+
 Then, in two terminals:
 
 ```bash

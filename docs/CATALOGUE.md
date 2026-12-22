@@ -30,11 +30,12 @@ scheduled task does it; anyone can do it by hand).
 
 ## Waiting for release
 
-| Ball                  | On sale     |
-| --------------------- | ----------- |
-| Motiv Jackal Warpath  | 6 Jan 2027  |
-| Storm Eos             | 15 Jan 2027 |
-| Roto Grip Gremlin STP | 15 Jan 2027 |
+| Ball                  | On sale                                                    |
+| --------------------- | ---------------------------------------------------------- |
+| Motiv Jackal Warpath  | 6 Jan 2027                                                 |
+| Storm Eos             | 15 Jan 2027                                                |
+| Roto Grip Gremlin STP | 15 Jan 2027                                                |
+| Hammer Axe            | On sale; waiting for Hammer to publish RG and differential |
 
 Keep this table up to date: add announced balls, remove them once added.
 
