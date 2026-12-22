@@ -2,6 +2,7 @@ import { batch, effect, signal } from '@preact/signals';
 import {
   BOARDS,
   createOilGrid,
+  framesDone,
   FLAT,
   getOilPattern,
   getStyle,
@@ -35,7 +36,7 @@ import { Coach, coachRequest, type CoachReply } from './coach';
 import { newLocalId, saveLocalGame, type LocalGame } from '../net/localGame';
 import { corrections, queue, saving } from '../net/account';
 import { api } from '../net/api';
-import type { GameDetail, Replay } from '../net/api';
+import type { GameDetail, GameField, Replay } from '../net/api';
 import {
   bagFor,
   bowlerFor,
@@ -78,6 +79,8 @@ export const game = {
   /** A message for the player that isn't about one shot (e.g. the server corrected a result). */
   notice: signal<string | null>(null),
   coaching: signal(false),
+  /** Who you're up against in this game (events, duels, leagues, tournaments), as far as you have bowled. */
+  field: signal<GameField | null>(null),
   /** Today's approaches, and how the current bowler's slide goes on them. */
   footing: signal<{ approach: Approach; footwear: Footwear; work: Footwork } | null>(null),
 };
@@ -105,12 +108,18 @@ export class GameController {
   private sim: LaneSim;
   private meter = new TimingMeter();
   private coach: Coach | null = null;
-  private aims: Aim[] = [];
+  /**
+   * Each player's aim on each lane of the pair (see `slot`): the two lanes
+   * play differently, so moving on one leaves the other alone.
+   */
+  private aims: (Aim | undefined)[] = [];
   private bagIndex: number[] = [];
-  /** Each player's last strike stance (aim and ball on a full rack), to go back to after a spare. */
+  /** Each player's last strike stance on each lane (aim and ball on a full rack), to go back to after a spare. */
   private strikeStance: ({ aim: Aim; ball: number } | undefined)[] = [];
-  /** Where the spare coach moved a player's feet (and the ball it switched to), if they haven't moved since. */
-  private spareMove: ({ laydown: number; ball: number | null } | undefined)[] = [];
+  /** Where the spare coach moved a player's feet on each lane, if they haven't moved since. */
+  private spareMove: (number | undefined)[] = [];
+  /** The spare ball the coach switched each player to. */
+  private spareBall: (number | undefined)[] = [];
   private accumulator = 0;
   private resultTimer = 0;
   private fastForward = false;
@@ -129,6 +138,7 @@ export class GameController {
       void corrections.value;
       void saving.value;
       this.resyncIfCorrected();
+      this.refreshField();
     });
   }
 
@@ -162,7 +172,7 @@ export class GameController {
     if (!s) return [];
     const m = this.match;
     const first = s.laneNumber ? s.laneNumber - (m?.laneIndex() ?? 0) : 0;
-    if (m && m.pair) return m.oils.map((grid, i) => ({ label: `Lane ${first + i}`, grid }));
+    if (m && m.pair) return m.oils.map((grid, i) => ({ label: `${i ? 'Right' : 'Left'} lane ${first + i}`, grid }));
     return [{ label: s.laneNumber ? `Lane ${s.laneNumber}` : 'Practice lane', grid: s.oil }];
   }
 
@@ -294,7 +304,7 @@ export class GameController {
       current: null,
       seq: 0,
     };
-    const session = new LiveSession(room, shots.slice(0, fromSeq), { ...r.players[0], isMe: false });
+    const session = new LiveSession(room, shots.slice(0, fromSeq), { ...r.players[0], isMe: false }, r.prep);
     session.replay = true;
     this.remoteQueue = shots.slice(fromSeq);
     this.remoteShot = null;
@@ -431,7 +441,7 @@ export class GameController {
   resume(local: LocalGame) {
     this.begin(
       new MatchSession(
-        Match.restore(local.players, local.patternId, local.records, { pair: !!local.pair }),
+        Match.restore(local.players, local.patternId, local.records, { pair: !!local.pair, prep: local.prep }),
         local.players,
         local,
         local.lane ?? 0,
@@ -455,6 +465,7 @@ export class GameController {
       startedAt: detail.createdAt,
       lane: detail.lane,
       pair: detail.pair,
+      prep: detail.prep,
     };
     queue.adopt(local.localId, detail.id);
     saveLocalGame(local);
@@ -481,14 +492,68 @@ export class GameController {
     this.sim.setOil(session.oil);
     this.sim.setTopography(session.topography ?? FLAT);
     this.sim.setLaneSurface(session.surface);
-    this.aims = session.players.map((p) => ({ ...getStyle(p.styleId).defaultAim }));
+    this.aims = [];
+    game.field.value = null;
+    this.fieldFrames = -1;
     this.bagIndex = session.players.map(() => 0);
     this.strikeStance = [];
     this.spareMove = [];
+    this.spareBall = [];
     game.lastShot.value = null;
     game.celebration.value = null;
     this.scene.setTrail(null);
     this.prepareBall();
+    this.refreshField();
+  }
+
+  /** The game's field: frames of mine it was fetched at (-1: not yet), and whether a request is out. */
+  private fieldFrames = -1;
+  private fieldBusy = false;
+
+  /**
+   * Fetches who this game is against. Simulated rivals come once, whole;
+   * real opponents' games only reach as far as the server has seen me bowl,
+   * so they are fetched again after each frame has been saved.
+   */
+  private refreshField() {
+    const s = this.session;
+    if (!(s instanceof MatchSession) || !s.local || this.fieldBusy) return;
+    const id = queue.serverId(s.local.localId);
+    if (!id) return;
+    const mine = framesDone(s.match.players[0].game);
+    const have = game.field.value;
+    if (this.fieldFrames >= 0 && (!have?.live || this.fieldFrames >= mine || queue.pendingFor(s.local.localId) > 0)) return;
+    this.fieldBusy = true;
+    api
+      .gameField(id)
+      .then((field) => {
+        if (this.session !== s) return;
+        this.fieldFrames = mine;
+        game.field.value = field;
+      })
+      .catch(() => {
+        // Offline or busy: tried again when the next ball is saved. The game itself never waits for it.
+      })
+      .finally(() => {
+        this.fieldBusy = false;
+        if (this.session !== s) this.refreshField();
+      });
+  }
+
+  /** The current player on the current lane: where their aim is kept. */
+  private get slot(): number {
+    return this.session!.currentIndex * 2 + (this.match?.laneIndex() ?? 0);
+  }
+
+  /**
+   * The aim to start from: this lane's, else the strike stance from the other
+   * lane (not where a spare there took you), else the style's usual.
+   */
+  private aimHere(): Aim {
+    const other = this.slot ^ 1;
+    return {
+      ...(this.aims[this.slot] ?? this.strikeStance[other]?.aim ?? this.aims[other] ?? getStyle(this.player.styleId).defaultAim),
+    };
   }
 
   private bump() {
@@ -519,12 +584,13 @@ export class GameController {
     this.sim.setLaneSurface(s.surface);
     this.sim.setBumpers(player.bumpers);
     this.sim.setPins(s.placementsForNextBall());
+    this.scene.setLane(s.laneNumber ?? 0);
     this.meter = new TimingMeter({ fallTime: bowlerFor(player).meterFallTime });
     this.pendingThrow = null;
     this.fastForward = false;
     const mine = s.canBowl ? s.canBowl() : true;
     batch(() => {
-      game.aim.value = { ...this.aims[s.currentIndex] };
+      game.aim.value = this.aimHere();
       game.bagIndex.value = this.bagIndex[s.currentIndex] ?? 0;
       game.phase.value = mine ? 'aiming' : 'waiting';
       game.coach.value = null;
@@ -575,7 +641,7 @@ export class GameController {
     a.laydownBoard = clamp(round(a.laydownBoard), 1, BOARDS);
     a.targetBoard = clamp(round(a.targetBoard), 1, BOARDS);
     a.axisRotationDeg = clamp(Math.round(a.axisRotationDeg), 0, 90);
-    this.aims[this.session.currentIndex] = a;
+    this.aims[this.slot] = a;
     game.aim.value = a;
     game.coach.value = null;
     this.refreshAim();
@@ -650,8 +716,9 @@ export class GameController {
   private release() {
     const r = this.meter.result()!;
     const s = this.session;
+    if (s) this.aims[this.slot] = { ...game.aim.value };
     if (s && s.pinsForNextBall().length === 10)
-      this.strikeStance[s.currentIndex] = { aim: { ...game.aim.value }, ball: this.bagIndex[s.currentIndex] ?? 0 };
+      this.strikeStance[this.slot] = { aim: { ...game.aim.value }, ball: this.bagIndex[s.currentIndex] ?? 0 };
     // How the slide went: the wrong sole for the approach costs timing.
     const work = footwork(this.footwearOf(this.player), this.approach);
     const release = releaseQuality(r.releaseError + work.timingBias, bowlerFor(this.player).accuracy * work.accuracy);
@@ -788,6 +855,7 @@ export class GameController {
     let switched: string | null = null;
     let backToStrike: string | null = null;
     const i = s.currentIndex;
+    const slot = this.slot;
     if (plan) {
       const bag = bagFor(this.player);
       const spare = bag.findIndex((b) => getBall(b.ballId).coverstock === 'plastic');
@@ -796,21 +864,27 @@ export class GameController {
         switched = getBall(bag[spare].ballId).name;
       }
       this.adjustAim({ laydownBoard: plan.laydown });
-      this.spareMove[i] = { laydown: game.aim.value.laydownBoard, ball: switched ? spare : null };
+      this.spareMove[slot] = game.aim.value.laydownBoard;
+      if (switched) this.spareBall[i] = spare;
     } else {
       // A full rack after the spare coach moved you: back to your strike stance (and strike ball),
       // unless you have moved your feet yourself since.
-      const moved = this.spareMove[i];
-      const home = this.strikeStance[i];
-      if (moved && home && game.aim.value.laydownBoard === moved.laydown) {
-        if (moved.ball !== null && (this.bagIndex[i] ?? 0) === moved.ball && home.ball !== moved.ball) {
+      const moved = this.spareMove[slot];
+      const home = this.strikeStance[slot] ?? this.strikeStance[slot ^ 1];
+      if (home && (moved === undefined || game.aim.value.laydownBoard === moved)) {
+        const ball = this.spareBall[i];
+        let withBall = '';
+        if (ball !== undefined && (this.bagIndex[i] ?? 0) === ball && home.ball !== ball) {
           this.selectBall(home.ball);
-          backToStrike = getBall(bagFor(this.player)[home.ball].ballId).name;
+          withBall = getBall(bagFor(this.player)[home.ball].ballId).name;
         }
-        this.adjustAim({ laydownBoard: home.aim.laydownBoard, targetBoard: home.aim.targetBoard });
-        backToStrike = `Back to your strike stance on board ${home.aim.laydownBoard}${backToStrike ? ` with your ${backToStrike}` : ''}.`;
+        if (moved !== undefined) {
+          this.adjustAim({ laydownBoard: home.aim.laydownBoard, targetBoard: home.aim.targetBoard });
+          backToStrike = `Back to your strike stance on board ${home.aim.laydownBoard}${withBall ? ` with your ${withBall}` : ''}.`;
+        } else if (withBall) backToStrike = `Back to your ${withBall}.`;
       }
-      this.spareMove[i] = undefined;
+      this.spareBall[i] = undefined;
+      this.spareMove[slot] = undefined;
     }
     const req = { ...coachRequest(0, s.oil, s.topography, s.surface, this.throwFor(0.7, null)), ...(plan ? { pocket: plan.board } : {}) };
     const run = (): Promise<CoachReply> => this.coach!.find(req).then((r) => (r.error === 'retry' ? this.coach!.find(req) : r));

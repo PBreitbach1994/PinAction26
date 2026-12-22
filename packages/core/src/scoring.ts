@@ -65,6 +65,41 @@ export function currentFrameIndex(game: PlayerGame): number {
   return frameIsComplete(game.frames[last], last) ? last + 1 : last;
 }
 
+/** How many frames are finished (0-10). */
+export function framesDone(game: PlayerGame): number {
+  const f = currentFrameIndex(game);
+  return f < 0 ? 10 : f;
+}
+
+/**
+ * The score after the first `frames` frames, counting only pins already
+ * knocked down: a strike or spare still waiting for its bonus counts 10 (plus
+ * whatever of the bonus has been bowled). Unlike totalScore it never waits, so
+ * bowlers on the same frame compare fairly. For a finished game it is the score.
+ */
+export function scoreThrough(game: PlayerGame, frames = 10): number {
+  const shown = game.frames.slice(0, frames);
+  const rolls = shown.flatMap((f) => f.rolls.map((r) => r.pins));
+  let i = 0;
+  let sum = 0;
+  shown.forEach((frame, f) => {
+    const own = frame.rolls.reduce((a, r) => a + r.pins, 0);
+    const next = i + frame.rolls.length;
+    sum += own;
+    if (f < 9 && own === 10) {
+      sum += rolls[next] ?? 0;
+      if (frame.rolls.length === 1) sum += rolls[next + 1] ?? 0;
+    }
+    i = next;
+  });
+  return sum;
+}
+
+/** The game as it stood after `frames` frames. */
+export function gameThrough(game: PlayerGame, frames: number): PlayerGame {
+  return { frames: game.frames.slice(0, frames) };
+}
+
 /**
  * Which pins should be standing for the next ball: a full rack, or the
  * leftovers from the previous ball of the frame.

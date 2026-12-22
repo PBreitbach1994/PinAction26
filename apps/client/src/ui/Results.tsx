@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { gameHonors, gameReport, gameStats, getCenter, getOilPattern, HONORS, type Match } from '@pinaction/core';
 import { settings } from '../settings';
 import { ScoreCardDialog, sheetOf, type ScoreCard } from './scoreCard';
+import { FieldResult } from './LiveField';
 import { account } from '../net/account';
 
 export function Results({
@@ -71,6 +72,7 @@ export function Results({
             ))}
           </tbody>
         </table>
+        <FieldResult match={match} />
         <p class="muted small">
           {account.value.status === 'signed-in' ? 'Saved to your history.' : 'Sign in to keep your games and build your average.'}
         </p>

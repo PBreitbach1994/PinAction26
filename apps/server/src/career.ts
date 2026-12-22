@@ -24,7 +24,8 @@ import {
   tourAccess,
   TOUR_ORDER,
   type TourId,
-  hashSeed,
+  eventConditions,
+  type EventContext,
   deoiled,
   soakAfterGame,
   wornGrit,
@@ -51,6 +52,7 @@ import {
   type Layout,
   type Release,
 } from '@pinaction/core';
+import { setLanes } from './lanes';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
 
@@ -122,11 +124,6 @@ async function saveState(db: Db, userId: string, state: CareerState) {
   await db.query(`update careers set state = $2, updated_at = now() where user_id = $1`, [userId, JSON.stringify(state)]);
 }
 
-/** The lane a career game is bowled on (1-24), fixed by its id. */
-export function careerLane(gameId: string): number {
-  return 1 + (hashSeed(gameId) % 24);
-}
-
 export async function arsenal(db: Db, userId: string): Promise<OwnedBall[]> {
   const { rows } = await db.query<{ id: string; ball_id: string; layout: Layout; grit: number; games_on_cover: number; soak: number }>(
     `select id, ball_id, layout, grit, games_on_cover, soak from owned_balls where user_id = $1 order by created_at`,
@@ -192,6 +189,27 @@ async function activeEntry(db: Db, userId: string, playerName: string, state: Ca
       champion: ladder.champion === 'You' ? playerName : ladder.champion,
     },
   };
+}
+
+/** What a game of a career event needs to work out its field: the event, and the games before this one. */
+export async function eventContext(db: Db, userId: string, entryId: string, gameId: string): Promise<EventContext | null> {
+  const e = (
+    await db.query<{ event_id: string; seed: string }>(`select event_id, seed from career_entries where id = $1 and user_id = $2`, [
+      entryId,
+      userId,
+    ])
+  ).rows[0];
+  const state = await loadState(db, userId);
+  const ev = e && getEvent(e.event_id);
+  if (!ev || !state) return null;
+  const { rows } = await db.query<{ score: number }>(
+    `select p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+      where g.career_entry_id = $1 and g.status = 'complete' and g.id <> $2
+        and g.created_at < (select created_at from games where id = $2) order by g.created_at`,
+    [entryId, gameId],
+  );
+  const seed = Number(e.seed);
+  return { eventId: ev.id, seed, bowled: rows.map((r) => r.score), rivals: rivalsFor(state, ev, seed) };
 }
 
 export async function getCareer(db: Db, userId: string, playerName: string) {
@@ -444,8 +462,8 @@ export async function startEventGame(pool: Pool, userId: string, playerName: str
     if (!entry) throw new HttpError(404, 'Enter an event first');
     const ev = getEvent(entry.event_id)!;
     const games = (
-      await c.query<{ status: string; score: number | null }>(
-        `select g.status, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
+      await c.query<{ id: string; status: string; score: number | null }>(
+        `select g.id, g.status, p.score from games g join game_players p on p.game_id = g.id and p.slot = 0
           where g.career_entry_id = $1 and g.status <> 'abandoned' order by g.created_at`,
         [entry.id],
       )
@@ -474,8 +492,8 @@ export async function startEventGame(pool: Pool, userId: string, playerName: str
         s.release ? JSON.stringify(s.release) : null,
       ],
     );
-    // Each event game is on its own lane of the centre.
-    await c.query(`update games set lane = $2 where id = $1`, [g[0].id, careerLane(g[0].id)]);
+    // Where the event has got to: on another pair in a tournament, still on the same one at league night.
+    await setLanes(c, g[0].id, eventConditions(ev, seed, bowled, rivalsFor(s, ev, seed)), games.at(-1)?.id);
     return g[0].id;
   });
 }

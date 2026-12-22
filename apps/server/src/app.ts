@@ -1,3 +1,4 @@
+import { gameField } from './field';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import * as duels from './duels';
@@ -270,6 +271,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = await requireUser(req);
     const { id } = gameIdSchema.parse(req.params);
     return { game: await getGame(opts.pool, user.id, id) };
+  });
+
+  /** Who I'm up against in this game: the field or my opponent (null when it's just me). */
+  app.get('/api/games/:id/field', async (req) => {
+    const user = await requireUser(req);
+    const { id } = gameIdSchema.parse(req.params);
+    return { field: await gameField(opts.pool, user.id, id) };
   });
 
   app.post('/api/games/:id/rolls', async (req) => {

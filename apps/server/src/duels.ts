@@ -1,7 +1,8 @@
 import type { Release } from '@pinaction/core';
-import { getOilPattern } from '@pinaction/core';
+import { getOilPattern, sharedConditions } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
+import { setLanes } from './lanes';
 import { notify } from './push';
 
 /**
@@ -151,6 +152,7 @@ export async function duelGame(
         setup.release ? JSON.stringify(setup.release) : null,
       ],
     );
+    await setLanes(c, g.rows[0].id, sharedConditions(`duel:${duelId}`, { headToHead: true }));
     return g.rows[0].id;
   });
 }

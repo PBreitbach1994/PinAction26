@@ -16,6 +16,7 @@ import {
   type BowlerStyle,
   type ChallengeDef,
   type ShotRecord,
+  type LanePrep,
   type Layout,
   type LaneTopography,
   type LaneSurface,
@@ -259,7 +260,7 @@ export class LiveSession implements BowlSession {
   private records: ShotRecord[] = [];
   readonly players: ClientPlayer[];
   private readonly lane: number;
-  private readonly pair: boolean;
+  private readonly options: { pair: boolean; prep?: LanePrep | null };
   readonly mySeat: number;
   /** Shots applied so far (the next shot's seq). */
   seq = 0;
@@ -267,7 +268,7 @@ export class LiveSession implements BowlSession {
   /** Watching a saved game again (nobody bowls). */
   replay = false;
 
-  constructor(room: LiveRoom, history: LiveShot[], me: ClientPlayer) {
+  constructor(room: LiveRoom, history: LiveShot[], me: ClientPlayer, prep?: LanePrep | null) {
     this.mySeat = room.seats.findIndex((s) => s.isYou);
     this.players = room.seats.map((s, i) =>
       i === this.mySeat
@@ -283,8 +284,8 @@ export class LiveSession implements BowlSession {
     );
     this.patternId = room.patternId;
     this.lane = room.lane;
-    this.pair = !!room.pair;
-    this.match = new Match(this.players, room.patternId, { pair: this.pair });
+    this.options = { pair: !!room.pair, prep };
+    this.match = new Match(this.players, room.patternId, this.options);
     for (const shot of history) this.apply(shot);
   }
 
@@ -334,7 +335,7 @@ export class LiveSession implements BowlSession {
   correct(shot: LiveShot) {
     if (shot.seq >= this.records.length) return;
     this.records = [...this.records.slice(0, shot.seq), shot.record];
-    this.match = Match.restore(this.players, this.patternId, this.records, { pair: this.pair });
+    this.match = Match.restore(this.players, this.patternId, this.records, this.options);
     this.seq = this.records.length;
   }
 

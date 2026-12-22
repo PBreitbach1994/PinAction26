@@ -200,7 +200,7 @@ export const BREAKDOWN = {
  * track dries out (the ball hooks earlier) while a little oil builds up past
  * the pattern (the ball skids a bit further there).
  */
-export function applyBreakdown(grid: OilGrid, path: ReadonlyArray<{ x: number; z: number }>) {
+export function applyBreakdown(grid: OilGrid, path: ReadonlyArray<{ x: number; z: number }>, rates = BREAKDOWN) {
   let held = 0;
   let lastFoot = -1;
   for (const p of path) {
@@ -214,11 +214,11 @@ export function applyBreakdown(grid: OilGrid, path: ReadonlyArray<{ x: number; z
     for (let b = board - 1; b <= board + 1; b++) if (b >= 1 && b <= BOARDS) under.push(b - 1);
     if (!under.length) continue;
     // Lay down some of what it carries, then pick up from what's here.
-    const laid = held * BREAKDOWN.deposit;
-    held -= laid + held * BREAKDOWN.absorb;
+    const laid = held * rates.deposit;
+    held -= laid + held * rates.absorb;
     for (const i of under) row[i] += laid / under.length;
     for (const i of under) {
-      const taken = row[i] * BREAKDOWN.pickup;
+      const taken = row[i] * rates.pickup;
       row[i] -= taken;
       held += taken;
     }

@@ -413,6 +413,69 @@ kbd {
   border-color: var(--pink);
   box-shadow: 0 0 16px rgba(255, 61, 127, 0.35);
 }
+.score-row.rival {
+  opacity: 1;
+  border-color: var(--cyan);
+}
+.hud-scores {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.field-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.8rem;
+  max-width: 100%;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 400;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+}
+.field-strip .me,
+.field-panel .me {
+  color: var(--gold);
+  font-weight: 700;
+}
+.field-strip .ahead {
+  color: var(--cyan);
+}
+.field-strip .behind {
+  color: var(--pink);
+}
+.field-panel {
+  position: relative;
+  z-index: 5;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding: 0.6rem 0.8rem;
+  background: #10122a;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+.field-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.field-panel td,
+.field-panel th {
+  padding: 0.12rem 0.55rem;
+  text-align: right;
+}
+.field-panel td:nth-child(2),
+.field-panel th:nth-child(2) {
+  text-align: left;
+}
+.field-panel tr.cut td {
+  border-bottom: 2px dashed var(--cyan);
+}
 .score-name {
   width: 6.5rem;
   padding: 0.35rem 0.5rem;
@@ -839,7 +902,7 @@ button.bowl {
   .scoreboard {
     font-size: 13px;
   }
-  .score-row:not(.active) {
+  .score-row:not(.active):not(.rival) {
     display: none;
   }
   .frame,
@@ -1505,7 +1568,7 @@ button.danger {
   overflow: auto;
   padding: 0.7rem;
   border-radius: var(--radius);
-  background: var(--panel);
+  background: #10122a;
   border: 1px solid var(--panel-border);
   max-width: min(30rem, 94vw);
 }

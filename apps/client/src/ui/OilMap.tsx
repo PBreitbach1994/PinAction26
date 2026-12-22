@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
-import { ARROW_BOARDS, BOARDS, createOilGrid, FEET, type OilGrid } from '@pinaction/core';
+import { ARROW_BOARDS, BOARDS, createOilGrid, FEET, type LaneTraffic, type OilGrid } from '@pinaction/core';
 
 /**
  * A top-down map of the oil on each lane: boards across (right gutter on the
@@ -7,7 +7,18 @@ import { ARROW_BOARDS, BOARDS, createOilGrid, FEET, type OilGrid } from '@pinact
  * Bright = the oil as it was put down; darker = worn away (the ball's track
  * dries out); warmer = more oil than the pattern had (carry-down).
  */
-export function OilMap({ lanes, version, onClose }: { lanes: { label: string; grid: OilGrid }[]; version: number; onClose: () => void }) {
+export function OilMap({
+  lanes,
+  version,
+  traffic,
+  onClose,
+}: {
+  lanes: { label: string; grid: OilGrid }[];
+  version: number;
+  /** Other bowlers on the pair (events). */
+  traffic?: LaneTraffic;
+  onClose: () => void;
+}) {
   return (
     <div class="oil-map-panel" role="dialog" aria-label="Oil map">
       <div class="oil-map-head">
@@ -24,6 +35,15 @@ export function OilMap({ lanes, version, onClose }: { lanes: { label: string; gr
           </figure>
         ))}
       </div>
+      {traffic && (
+        <p class="small lane-traffic">
+          {traffic.bowlers} bowlers on this pair.{' '}
+          {traffic.gamesBefore
+            ? `${traffic.gamesBefore} game${traffic.gamesBefore > 1 ? 's' : ''} bowled on this oil before yours.`
+            : 'Freshly oiled before this game.'}{' '}
+          The others bowl each frame after you.
+        </p>
+      )}
       <p class="muted small">
         Bright: oil as the pattern laid it. Dark: worn away by the balls. Orange: oil carried down past where it was. Arrows at 15 ft, pins
         at the top.

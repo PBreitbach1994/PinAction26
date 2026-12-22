@@ -626,14 +626,24 @@ export interface Standing {
   total: number;
 }
 
-/** Each opponent's game scores for an event entry. Deterministic from the entry's seed. */
-export function opponentScores(ev: EventDef, seed: number, rivals?: Opponent[]): { opponent: Opponent; games: number[] }[] {
+/** Each opponent's games for an event entry, frame by frame. Deterministic from the entry's seed. */
+export function opponentGames(ev: EventDef, seed: number, rivals?: Opponent[]): { opponent: Opponent; games: PlayerGame[] }[] {
   // A tour event draws its field from the tour's bowlers this season (the same names week after week).
   const opponents = rivals ? drawField(rivals, ev.field, seed) : makeOpponents(seed, ev.field, ev.opponentAverage);
   return opponents.map((opponent, i) => {
     const rand = seededRandom(hashSeed(`${seed}:${i}`));
-    return { opponent, games: Array.from({ length: ev.games }, () => totalScore(simulateGame(opponent.average, rand))) };
+    return { opponent, games: Array.from({ length: ev.games }, () => simulateGame(opponent.average, rand)) };
   });
+}
+
+/** Each opponent's game scores for an event entry. */
+export function opponentScores(ev: EventDef, seed: number, rivals?: Opponent[]): { opponent: Opponent; games: number[] }[] {
+  return opponentGames(ev, seed, rivals).map(({ opponent, games }) => ({ opponent, games: games.map(totalScore) }));
+}
+
+/** An opponent's game in round `round` (1 = the first match) of an event's stepladder. */
+export function ladderOpponentGame(seed: number, round: number, name: string, average: number): PlayerGame {
+  return simulateGame(average, seededRandom(hashSeed(`${seed}:ladder:${round}:${name}`)));
 }
 
 /**
@@ -738,10 +748,7 @@ export function stepladderFinal(
     }
     const a: LadderSide = { ...climber, score: null };
     const playerIn = a.isPlayer || b.isPlayer;
-    const sim = (side: LadderSide) =>
-      totalScore(
-        simulateGame(averages.get(side.name) ?? ev.opponentAverage[0], seededRandom(hashSeed(`${seed}:ladder:${r}:${side.name}`))),
-      );
+    const sim = (side: LadderSide) => totalScore(ladderOpponentGame(seed, r, side.name, averages.get(side.name) ?? ev.opponentAverage[0]));
     if (playerIn && used >= ladderGames.length) {
       // Waiting for the player to bowl this one.
       playerToBowl = true;

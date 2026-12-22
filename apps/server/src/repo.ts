@@ -4,6 +4,7 @@ import {
   implausibleThrow,
   isGameComplete,
   Match,
+  type LanePrep,
   type PlayerSetup,
   type Release,
   type ShotRecord,
@@ -105,6 +106,7 @@ interface GameRow {
   pattern_id: string;
   lane: number;
   pair: boolean;
+  prep: LanePrep | null;
   career_entry_id: string | null;
   status: 'in_progress' | 'complete' | 'abandoned';
   created_at: Date;
@@ -148,7 +150,7 @@ async function loadGame(db: Db, access: Access, gameId: string, lock = false) {
         : '';
   const params = 'owner' in access ? [gameId, access.owner] : 'participant' in access ? [gameId, access.participant] : [gameId];
   const { rows } = await db.query<GameRow & { owner_id: string }>(
-    `select id, owner_id, pattern_id, lane, pair, career_entry_id, status, created_at, completed_at from games where id = $1 ${where} ${lock ? 'for update' : ''}`,
+    `select id, owner_id, pattern_id, lane, pair, prep, career_entry_id, status, created_at, completed_at from games where id = $1 ${where} ${lock ? 'for update' : ''}`,
     params,
   );
   // Someone else's game looks the same as no game.
@@ -168,12 +170,13 @@ async function loadGame(db: Db, access: Access, gameId: string, lock = false) {
 export async function getGame(db: Db, userId: string, gameId: string) {
   const ownerId = userId;
   const { game, players, rolls } = await loadGame(db, { participant: userId }, gameId);
-  const match = Match.restore(players.map(toSetup), game.pattern_id, rolls, { pair: game.pair });
+  const match = Match.restore(players.map(toSetup), game.pattern_id, rolls, { pair: game.pair, prep: game.prep });
   return {
     id: game.id,
     patternId: game.pattern_id,
     lane: game.lane,
     pair: game.pair,
+    prep: game.prep,
     status: game.status,
     createdAt: game.created_at.toISOString(),
     completedAt: game.completed_at?.toISOString() ?? null,
@@ -236,7 +239,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
     const pre = await loadGame(pool, access, gameId, false);
     if (pre.game.status === 'in_progress' && input.seq === pre.rolls.length) {
       const setups = pre.players.map(toSetup);
-      const next = Match.restore(setups, pre.game.pattern_id, pre.rolls, { pair: pre.game.pair }).nextBall();
+      const next = Match.restore(setups, pre.game.pattern_id, pre.rolls, { pair: pre.game.pair, prep: pre.game.prep }).nextBall();
       if (next) {
         const why = implausibleThrow(input.throw, setups[next.playerIndex], { career: !!pre.game.career_entry_id });
         if (why) throw new HttpError(422, `Throw refused: ${why}`);
@@ -246,6 +249,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
           records: pre.rolls,
           lane: pre.game.lane,
           pair: pre.game.pair,
+          prep: pre.game.prep,
           throw: input.throw,
         });
         replayed = { forBalls: pre.rolls.length, record: normaliseRecord(record) };
@@ -267,7 +271,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
     if (game.status !== 'in_progress') throw new HttpError(409, `Game is ${game.status}`);
 
     const setups = players.map(toSetup);
-    const match = Match.restore(setups, game.pattern_id, rolls, { pair: game.pair });
+    const match = Match.restore(setups, game.pattern_id, rolls, { pair: game.pair, prep: game.prep });
     const next = match.nextBall()!;
     const deviceRecord = normaliseRecord(input.record);
     let record = deviceRecord;
@@ -305,6 +309,7 @@ async function addRollWithAccess(pool: Pool, access: Access, gameId: string, inp
                 records: rolls,
                 lane: game.lane,
                 pair: game.pair,
+                prep: game.prep,
                 throw: input.throw,
               }),
             );
@@ -463,7 +468,7 @@ export async function userStats(db: Db, userId: string) {
  */
 export async function getReplay(db: Db, gameId: string, me?: string) {
   const { rows } = await db.query<GameRow>(
-    `select id, owner_id, pattern_id, lane, pair, career_entry_id, status, created_at, completed_at from games where id = $1`,
+    `select id, owner_id, pattern_id, lane, pair, prep, career_entry_id, status, created_at, completed_at from games where id = $1`,
     [gameId],
   );
   const game = rows[0];
@@ -485,6 +490,7 @@ export async function getReplay(db: Db, gameId: string, me?: string) {
     patternId: game.pattern_id,
     lane: game.lane,
     pair: game.pair,
+    prep: game.prep,
     status: game.status,
     createdAt: game.created_at.toISOString(),
     players: players.map((p) => ({ ...toSetup(p), slot: p.slot, score: p.score, isMe: !!me && p.user_id === me })),

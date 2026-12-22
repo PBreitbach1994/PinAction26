@@ -128,6 +128,8 @@ describe('career games', () => {
         patternId: game.patternId,
         records: [],
         lane: game.lane,
+        pair: game.pair,
+        prep: game.prep,
         throw: ok,
       }),
     );

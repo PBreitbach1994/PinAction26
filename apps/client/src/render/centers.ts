@@ -294,7 +294,7 @@ export function wallTexture(t: CenterTheme, lengthM: number): THREE.CanvasTextur
   return texture(c, [Math.max(1, Math.round(lengthM / 4)), 1]);
 }
 
-/** The masking unit above one lane's pins. */
+/** The masking unit above one lane's pins, with its number (brighter on your pair). */
 export function maskingTexture(t: CenterTheme, laneNumber: number, active: boolean): THREE.CanvasTexture {
   const [c, g] = canvas(1024, 256);
   const m = t.masking;
@@ -347,7 +347,7 @@ export function maskingTexture(t: CenterTheme, laneNumber: number, active: boole
     g.shadowColor = cols[1];
     g.shadowBlur = 26;
     g.font = '900 90px system-ui, sans-serif';
-    g.fillText(active ? 'ORBIT' : String(laneNumber), 512, 160);
+    g.fillText(String(laneNumber), 512, 160);
   } else if (m.kind === 'retro') {
     g.fillStyle = cols[3];
     g.fillRect(0, 0, 1024, 256);
@@ -364,7 +364,7 @@ export function maskingTexture(t: CenterTheme, laneNumber: number, active: boole
     }
     g.fillStyle = cols[3];
     g.font = 'italic 900 96px Georgia, serif';
-    g.fillText(active ? 'Starlite' : String(laneNumber), 512, 170);
+    g.fillText(String(laneNumber), 512, 170);
   } else if (m.kind === 'arena') {
     g.fillStyle = cols[0];
     g.fillRect(0, 0, 1024, 256);
@@ -373,7 +373,7 @@ export function maskingTexture(t: CenterTheme, laneNumber: number, active: boole
     g.fillRect(0, 248, 1024, 8);
     g.fillStyle = cols[2];
     g.font = '800 64px system-ui, sans-serif';
-    g.fillText(active ? 'CHAMPIONSHIP ROUND' : `LANE ${laneNumber}`, 512, 150);
+    g.fillText(`LANE ${laneNumber}`, 512, 150);
   } else {
     const grad = g.createLinearGradient(0, 0, 1024, 256);
     grad.addColorStop(0, active ? '#1b0b3a' : '#120a22');
@@ -395,7 +395,7 @@ export function maskingTexture(t: CenterTheme, laneNumber: number, active: boole
     g.font = '900 92px system-ui, sans-serif';
     g.shadowColor = cols[0];
     g.shadowBlur = active ? 24 : 8;
-    g.fillText(active ? 'PINACTION26' : `LANE ${laneNumber}`, 512, 160);
+    g.fillText(`LANE ${laneNumber}`, 512, 160);
   }
   return texture(c);
 }
@@ -428,7 +428,7 @@ export function monitorTexture(t: CenterTheme, laneNumber: number): THREE.Canvas
   }
   g.fillStyle = '#ffffff';
   g.font = '700 28px system-ui, sans-serif';
-  g.fillText(`LANE ${laneNumber}`, 20, 40);
+  g.fillText(`LANES ${laneNumber}-${laneNumber + 1}`, 20, 40);
   g.fillStyle = t.neon[0] ?? '#f9c80e';
   g.fillRect(380, 18, 112, 28);
   return texture(c);

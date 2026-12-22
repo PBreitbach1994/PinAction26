@@ -1,4 +1,6 @@
 import type {
+  Field,
+  LanePrep,
   Attributes,
   HonorId,
   Ladder,
@@ -306,6 +308,7 @@ export interface Replay {
   patternId: string;
   lane: number;
   pair: boolean;
+  prep?: LanePrep | null;
   status: GameStatus;
   createdAt: string;
   players: (PlayerSetup & { slot: number; score: number | null; isMe?: boolean })[];
@@ -360,11 +363,16 @@ export interface GameSummary {
   players: { slot: number; name: string; score: number | null; isMe: boolean }[];
 }
 
+/** Who I'm up against in a game. `live`: real opponents, sent only as far as I have bowled. */
+export type GameField = Field & { live: boolean };
+
 export interface GameDetail {
   id: string;
   patternId: string;
   lane: number;
   pair: boolean;
+  /** Wear on the lanes and the other bowlers sharing them (events). */
+  prep?: LanePrep | null;
   status: GameStatus;
   createdAt: string;
   players: (PlayerSetup & { slot: number; isMe: boolean })[];
@@ -445,6 +453,7 @@ export const api = {
   requestUpdate: (sha: string) => request<UpdateStatus>('POST', '/api/admin/updates', { sha }),
   records: () => request<HouseRecords>('GET', '/api/records'),
   liveRooms: () => request<{ rooms: WatchableRoom[] }>('GET', '/api/live/rooms').then((r) => r.rooms),
+  gameField: (id: string) => request<{ field: GameField | null }>('GET', `/api/games/${id}/field`).then((r) => r.field),
   replay: (id: string) => request<{ replay: Replay }>('GET', `/api/games/${id}/replay`).then((r) => r.replay),
   addRoll: (id: string, body: RollBody) =>
     request<{ duplicate: boolean; complete: boolean; verified: boolean; corrected: boolean; record: ShotRecord }>(

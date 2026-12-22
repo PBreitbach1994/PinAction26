@@ -85,7 +85,7 @@ test("the server's replay of every ball matches what this browser showed", async
   const errors = await openGame(page);
   await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
   // Lane 15: a wood lane with its own tilt and crown, so all the lane physics is in play.
-  await page.getByLabel('Lane').selectOption('15');
+  await page.getByLabel('Lane', { exact: true }).selectOption('15');
   await page.getByRole('button', { name: 'Start game' }).click();
   for (let ball = 1; ball <= 4; ball++) {
     await bowl(page);
@@ -229,7 +229,7 @@ test('a lane pair: alternate lanes each frame, each ball checked on its lane; th
   await page.getByLabel('Lane', { exact: true }).selectOption('16');
   await page.getByLabel(/Bowl a lane pair \(15-16\)/).check();
   await page.getByRole('button', { name: 'Start game' }).click();
-  await expect(page.locator('.lane-now')).toHaveText(' · Lane 15');
+  await expect(page.locator('.lane-now')).toHaveText(' · Left lane 15');
   // Three balls span at least two frames, so at least one is on lane 16.
   for (let ball = 1; ball <= 3; ball++) {
     await bowl(page);
@@ -237,15 +237,17 @@ test('a lane pair: alternate lanes each frame, each ball checked on its lane; th
   }
   for (const r of replies) expect(r).toMatchObject({ verified: true, corrected: false });
   await page.getByTitle('Oil map').click();
-  await expect(page.locator('.oil-maps figcaption')).toHaveText(['Lane 15', 'Lane 16']);
+  await expect(page.locator('.oil-maps figcaption')).toHaveText(['Left lane 15', 'Right lane 16']);
   await expect(page.locator('canvas.oil-map')).toHaveCount(2);
   expect(errors).toEqual([]);
 });
 
-test('the spare coach: at a leave it gives the key pin, stance and target', async ({ page }) => {
+test('the spare coach: at a leave it gives the key pin, stance and target; then back to your strike stance', async ({ page }) => {
   test.slow();
   const errors = await openGame(page);
-  await startGame(page);
+  await page.getByRole('button', { name: /^(Play|New game)$/ }).click();
+  await page.getByLabel(/Bowl a lane pair/).uncheck();
+  await page.getByRole('button', { name: 'Start game' }).click();
   // Bowl until there's a leave (a ball that isn't a strike).
   for (let i = 0; i < 6; i++) {
     await bowl(page);
@@ -267,6 +269,29 @@ test('the spare coach: at a leave it gives the key pin, stance and target', asyn
     await expect(page.locator('.coach-tip')).toContainText(/Back to your strike stance on board/, { timeout: SLOW ? 120_000 : 30_000 });
     await expect(page.locator('.aim-row').first().locator('.aim-value')).toHaveText(strikeStance!);
   }
+  expect(errors).toEqual([]);
+});
+
+test('on a pair, a spare on one lane leaves your strike stance on the other alone', async ({ page }) => {
+  test.slow();
+  const errors = await openGame(page);
+  await startGame(page);
+  // Bowl until there's a leave (a ball that isn't a strike).
+  // Aim well right of the pocket, so the first ball on the left lane leaves pins.
+  const target = page.locator('.aim-row').nth(1).getByRole('button').last();
+  for (let i = 0; i < 5; i++) await target.click();
+  await bowl(page);
+  await expect(page.locator('button.bowl')).toHaveText('Bowl', { timeout: SLOW ? 150_000 : 45_000 });
+  const spare = page.getByRole('button', { name: /Spare line/ });
+  await expect(spare).toBeVisible();
+  const strikeStance = await page.locator('.aim-row').first().locator('.aim-value').textContent();
+  await spare.click();
+  await expect(page.locator('.coach-tip')).toContainText(/(Single pin|Hit the \d+ pin|Split)/, { timeout: SLOW ? 120_000 : 30_000 });
+  await expect(page.locator('.coach-tip')).toContainText(/Stand on board \d+, aim at board/);
+  await bowl(page);
+  await expect(page.locator('button.bowl')).toHaveText('Bowl', { timeout: SLOW ? 150_000 : 45_000 });
+  await expect(page.locator('.lane-now')).toContainText('Right lane');
+  await expect(page.locator('.aim-row').first().locator('.aim-value')).toHaveText(strikeStance!);
   expect(errors).toEqual([]);
 });
 

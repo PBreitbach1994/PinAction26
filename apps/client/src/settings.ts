@@ -11,6 +11,8 @@ export type Quality = 'low' | 'high';
 export type QualitySetting = Quality | 'auto';
 
 export interface Settings {
+  /** Which defaults these settings have been through (see parseSettings). */
+  version: number;
   sound: boolean;
   volume: number; // 0..1
   showOil: boolean;
@@ -36,7 +38,10 @@ export interface Settings {
 
 const KEY = 'pinaction26.settings.v1';
 
+const VERSION = 3;
+
 export const DEFAULT_SETTINGS: Settings = {
+  version: VERSION,
   sound: true,
   volume: 0.7,
   showOil: false,
@@ -44,9 +49,9 @@ export const DEFAULT_SETTINGS: Settings = {
   showBowler: true,
   quality: 'auto',
   patternId: 'house-40',
-  lane: 0,
+  lane: 7,
   centerId: 'neon-nights',
-  pair: false,
+  pair: true,
   onlineBowler: 'career',
   look: DEFAULT_LOOK,
   footwear: { ...HOUSE_SHOES },
@@ -63,7 +68,13 @@ export function parseSettings(raw: string | null): Settings {
     merged.look = parseLook(merged.look);
     merged.footwear = parseFootwear(merged.footwear);
     // Before Automatic existed everyone had High stored without choosing it: they get Automatic.
-    if (!('qualityV2' in data)) merged.quality = merged.quality === 'low' ? 'low' : 'auto';
+    if (!data.version) merged.quality = merged.quality === 'low' ? 'low' : 'auto';
+    // Bowling on a pair, left lane then right, became the normal way to play.
+    if (!data.version) {
+      merged.pair = true;
+      merged.lane ||= DEFAULT_SETTINGS.lane;
+    }
+    merged.version = VERSION;
     if (!['auto', 'high', 'low'].includes(merged.quality)) merged.quality = 'auto';
     return merged;
   } catch {

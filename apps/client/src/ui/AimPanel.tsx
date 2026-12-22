@@ -19,7 +19,7 @@ export function AimPanel({ ctl }: { ctl: GameController }) {
       <div class="panel-title aim-head">
         <span>
           {player.name} <span class="muted">· {getStyle(player.styleId).name}</span>
-          {session.laneNumber ? <span class="muted lane-now"> · Lane {session.laneNumber}</span> : null}
+          {session.laneNumber ? <span class="muted lane-now"> · {laneName(ctl)}</span> : null}
         </span>
         <button class="coach" disabled={disabled || game.coaching.value} onClick={() => ctl.suggestLine()} title="Find my line (C)">
           {game.coaching.value ? 'Reading…' : session.pinsForNextBall().length < 10 ? '🎯 Spare line' : '🎯 Find my line'}
@@ -129,4 +129,10 @@ function Footing({ ctl, disabled }: { ctl: GameController; disabled: boolean }) 
       )}
     </div>
   );
+}
+
+/** "Left lane 15" on a pair, "Lane 15" on a single lane. */
+function laneName(ctl: GameController): string {
+  const n = ctl.session?.laneNumber;
+  return ctl.match?.pair ? `${ctl.match.laneIndex() ? 'Right' : 'Left'} lane ${n}` : `Lane ${n}`;
 }

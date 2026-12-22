@@ -309,4 +309,12 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       alter table league_members add column team_id uuid references league_teams(id) on delete set null;
     `,
   },
+  {
+    name: '014_lane_prep',
+    sql: `
+      -- What the lanes had been through before the game, and the other bowlers
+      -- sharing the pair (core's LanePrep). Null: fresh oil, nobody else.
+      alter table games add column prep jsonb;
+    `,
+  },
 ];

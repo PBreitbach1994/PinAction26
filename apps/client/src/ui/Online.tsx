@@ -69,7 +69,7 @@ function Live() {
   const [code, setCode] = useState('');
   const [patternId, setPatternId] = useState(settings.value.patternId);
   const [lane, setLane] = useState(settings.value.lane || 7);
-  const [pair, setPair] = useState(false);
+  const [pair, setPair] = useState(true);
   const error = liveError.value;
 
   if (!room)
@@ -99,7 +99,7 @@ function Live() {
         </label>
         <label class="check">
           <input type="checkbox" checked={pair} onChange={(e) => setPair(e.currentTarget.checked)} />
-          Lane pair ({pairOf(lane)}-{pairOf(lane) + 1}): alternate lanes each frame
+          Lane pair ({pairOf(lane)}-{pairOf(lane) + 1}): left lane, then right, changing each frame
         </label>
         <button
           class="primary"

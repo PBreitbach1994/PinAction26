@@ -1,6 +1,6 @@
 import { cpus } from 'node:os';
 import { Worker } from 'node:worker_threads';
-import { initPhysics, Match, replayNextBall, type PlayerSetup, type ShotRecord, type ThrowParams } from '@pinaction/core';
+import { initPhysics, Match, replayNextBall, type LanePrep, type PlayerSetup, type ShotRecord, type ThrowParams } from '@pinaction/core';
 
 /** Everything needed to replay the next ball of a game. Plain data (it crosses to a worker thread). */
 export interface ReplayJob {
@@ -11,6 +11,8 @@ export interface ReplayJob {
   lane: number;
   /** Lanes `lane` and `lane + 1`, alternating each frame. */
   pair?: boolean;
+  /** Wear on the lanes from before the game, and the others on the pair. */
+  prep?: LanePrep | null;
   throw: ThrowParams;
 }
 
@@ -22,7 +24,7 @@ export interface Replayer {
 
 export async function runJob(job: ReplayJob): Promise<ShotRecord> {
   const R = await initPhysics();
-  return replayNextBall(R, Match.restore(job.setups, job.patternId, job.records, { pair: job.pair }), job.lane, job.throw);
+  return replayNextBall(R, Match.restore(job.setups, job.patternId, job.records, { pair: job.pair, prep: job.prep }), job.lane, job.throw);
 }
 
 /** On the calling thread (tests, and a fallback). */

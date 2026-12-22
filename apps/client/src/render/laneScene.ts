@@ -35,7 +35,10 @@ import type { Quality } from '../settings';
 
 /** Distance between lane centres (lane + two gutters + capping). */
 const LANE_PITCH = LANE_WIDTH + 2 * GUTTER_WIDTH + 0.14;
-const NEIGHBOURS = 3;
+/** Pairs drawn on each side of yours. */
+const PAIRS_EACH_SIDE = 1;
+/** The pair shown for a practice lane without a number. */
+const PRACTICE_PAIR = 7;
 
 export type CameraMode = 'aim' | 'approach' | 'follow' | 'pins';
 
@@ -56,13 +59,21 @@ export class LaneScene {
   private trail: THREE.Mesh;
   private oilMesh: THREE.Mesh;
   private oilTexture: THREE.DataTexture;
-  private neighbours: THREE.Group;
+  /**
+   * The lanes around yours. The lane being bowled on is always at x = 0, so
+   * there is one set for bowling on the left lane of the pair (its partner is
+   * on the right) and one for the right lane.
+   */
+  private around: { partner: THREE.Group; others: THREE.Group }[] = [];
+  /** The first (odd) lane of the pair, and which of the two is being bowled on. */
+  private leftLane = PRACTICE_PAIR;
+  private side: 0 | 1 = 0;
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private laneLights: THREE.PointLight[] = [];
   private pinSpot: THREE.SpotLight;
   /** The bowling center around the lanes (walls, ceiling, masking units...). */
-  private center: CenterBuild | null = null;
+  private center: (CenterBuild & { leftLane: number }) | null = null;
   private centerId = '';
   private quality: Quality = 'high';
   private camPos = new THREE.Vector3(0, 1.5, 3);
@@ -119,13 +130,16 @@ export class LaneScene {
     this.scene.add(spot, spot.target);
 
     this.scene.add(this.buildLane(true, 0));
-    const others = new THREE.Group();
-    for (let i = 1; i <= NEIGHBOURS; i++) {
-      for (const s of [-1, 1]) others.add(this.buildLane(false, s * i));
-    }
     // The other lanes never move: draw them as a few merged meshes instead of ~80 separate ones.
-    this.neighbours = mergeStatic(others);
-    this.scene.add(this.neighbours);
+    for (const side of [0, 1]) {
+      const partner = new THREE.Group().add(this.buildLane(false, side === 0 ? 1 : -1));
+      const others = new THREE.Group();
+      for (let i = -2 * PAIRS_EACH_SIDE; i <= 2 * PAIRS_EACH_SIDE + 1; i++)
+        if (i !== 0 && i !== 1) others.add(this.buildLane(false, i - side));
+      const built = { partner: mergeStatic(partner), others: mergeStatic(others) };
+      this.around.push(built);
+      this.scene.add(built.partner, built.others);
+    }
     this.setCenter('neon-nights');
 
     // Pins.
@@ -273,17 +287,54 @@ export class LaneScene {
     return group;
   }
 
+  /**
+   * The lane the next ball is on (0: a practice lane). Odd lanes are the left
+   * lane of their pair and even ones the right. Crossing to the other lane of
+   * the pair leaves the camera where it was, so it moves across with you.
+   */
+  setLane(laneNumber: number) {
+    const left = laneNumber ? laneNumber - ((laneNumber + 1) % 2) : PRACTICE_PAIR;
+    const side = laneNumber && laneNumber % 2 === 0 ? 1 : 0;
+    if (left !== this.leftLane) {
+      this.leftLane = left;
+      this.side = side;
+      this.setCenter(this.centerId);
+    } else if (side !== this.side) {
+      const shift = (side - this.side) * LANE_PITCH;
+      this.camPos.x -= shift;
+      this.camLook.x -= shift;
+      this.side = side;
+    }
+    this.placeAround();
+  }
+
+  /** Puts the room and the other lanes around the lane being bowled on. */
+  private placeAround() {
+    const high = this.quality === 'high';
+    if (this.center) {
+      this.center.group.position.x = -this.side * LANE_PITCH;
+      this.center.setNeighboursVisible(high);
+    }
+    this.around.forEach((a, i) => {
+      a.partner.visible = i === this.side; // the other lane of your pair shows on Low too
+      a.others.visible = i === this.side && high;
+    });
+  }
+
   /** Switches the bowling center: walls, lights, masking units and fixtures. */
   setCenter(id: string) {
     const t: CenterTheme = themeFor(id);
-    if (t.id === this.centerId) return;
+    if (t.id === this.centerId && this.center?.leftLane === this.leftLane) return;
     this.centerId = t.id;
     if (this.center) {
       this.scene.remove(this.center.group);
       this.center.dispose();
     }
-    this.center = buildCenter(t, { lanePitch: LANE_PITCH, neighbours: NEIGHBOURS, activeLaneNumber: 7 });
-    this.center.setNeighboursVisible(this.quality === 'high');
+    this.center = {
+      ...buildCenter(t, { lanePitch: LANE_PITCH, pairsEachSide: PAIRS_EACH_SIDE, leftLane: this.leftLane }),
+      leftLane: this.leftLane,
+    };
+    this.placeAround();
     this.scene.add(this.center.group);
     this.scene.background = new THREE.Color(t.background);
     this.scene.fog = new THREE.Fog(t.background, t.fog[0], t.fog[1]);
@@ -320,11 +371,10 @@ export class LaneScene {
   setQuality(q: Quality, resolutionScale = this.resolutionScale) {
     this.quality = q;
     this.resolutionScale = resolutionScale;
-    this.center?.setNeighboursVisible(q === 'high');
+    this.placeAround();
     // Very sharp screens (phones at 3x) would draw nine times the pixels: 1.5x looks the same at a fraction of the cost.
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 1.5 : 1) * resolutionScale);
     this.renderer.shadowMap.enabled = q === 'high';
-    this.neighbours.visible = q === 'high';
     this.sun.castShadow = q === 'high';
     // Low: no lights along the lane (each one costs on every pixel); the sky light makes up for them.
     for (const l of this.laneLights) l.visible = q === 'high';

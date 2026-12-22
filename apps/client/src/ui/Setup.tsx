@@ -121,7 +121,7 @@ export function Setup({ onStart }: { onStart: (players: SetupPlayer[], patternId
         {s.lane > 0 && (
           <label class="check">
             <input type="checkbox" checked={s.pair} onChange={(e) => updateSettings({ pair: e.currentTarget.checked })} />
-            Bowl a lane pair ({pairOf(s.lane)}-{pairOf(s.lane) + 1}): alternate lanes each frame, like league play
+            Bowl a lane pair ({pairOf(s.lane)}-{pairOf(s.lane) + 1}): left lane, then right, changing each frame like league play
           </label>
         )}
         <p class="muted small">

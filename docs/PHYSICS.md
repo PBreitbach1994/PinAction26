@@ -236,3 +236,24 @@ the server checks them against the ball's state.
   were too low. Floors are now 2 m slabs and kickbacks are full height.
 - **Backspin at release.** An early sign error gave the ball backspin. The
   release tests check the spin direction for both hands.
+
+## Other bowlers' wear (lane traffic)
+
+In events the oil is also worn by the other bowlers on the pair
+(`traffic.ts`): 4 to 6 on a pair, two in a stepladder final. Running the full
+simulation for each of their balls would take minutes, so each simulated bowler
+has a line (laydown, breakpoint about pattern length minus 31, into the pocket,
+12% left-handed), misses a little, throws straight spare balls across the lane,
+and moves inside as the lane dries. Those paths wear the oil through the same
+`applyBreakdown` as real balls. It is all seeded plain arithmetic, so the
+bowler's device and the server get identical oil.
+
+How fast it wears is a tuning choice, since nobody publishes oil moved per
+ball: simulated balls pull 1.5 times what a ball of yours does.
+`npx tsx packages/core/scripts/traffic.ts [pattern] [bowlers]` prints the
+effect. With five bowlers, a benchmark shot on the house pattern moves about a
+board over three games and the playable lines narrow; on the 38 ft sport
+pattern about 3 boards; on the 33 ft one, 12.
+
+What a game's lanes went through is stored with it (`games.prep`), so replays
+and the server's check of each ball start from the same oil.

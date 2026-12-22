@@ -1,7 +1,18 @@
 import type { Release } from '@pinaction/core';
-import { firstRound, getOilPattern, handicap, matchWinner, roundCount, roundName, stepladder, stepladderRoundName } from '@pinaction/core';
+import {
+  firstRound,
+  getOilPattern,
+  handicap,
+  matchWinner,
+  roundCount,
+  roundName,
+  sharedConditions,
+  stepladder,
+  stepladderRoundName,
+} from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
 import { HttpError } from './errors';
+import { setLanes } from './lanes';
 import { notify } from './push';
 
 /**
@@ -19,8 +30,8 @@ import { notify } from './push';
  * game counts 90% of the difference from 220 at the time the event started.
  */
 
-const HANDICAP_BASE = 220;
-const HANDICAP_PCT = 90;
+export const HANDICAP_BASE = 220;
+export const HANDICAP_PCT = 90;
 
 export async function createTournament(
   db: Db,
@@ -262,6 +273,18 @@ interface MatchRow {
   winner: string | null;
 }
 
+/**
+ * Where a match is bowled. Both bowlers get the same pair in the same state.
+ * A bracket moves everyone to another pair each round, onto oil worn by the
+ * rounds before; a stepladder final stays on one pair, just the two of them,
+ * and each match wears it further.
+ */
+function matchConditions(m: MatchRow, format: string) {
+  if (m.round > 0 && format === 'stepladder')
+    return sharedConditions(`tournament:${m.tournament_id}:final`, { headToHead: true, gamesBefore: m.round - 1 });
+  return sharedConditions(`tournament:${m.tournament_id}:${m.round}`, { gamesBefore: Math.max(0, m.round - 1) });
+}
+
 /** Starts (or returns) my game in my current match. */
 export async function matchGame(
   pool: Pool,
@@ -284,7 +307,9 @@ export async function matchGame(
       if (existing.status === 'complete') throw new HttpError(409, 'You have bowled this match');
       return existing.id;
     }
-    const t = (await c.query<{ pattern_id: string }>(`select pattern_id from tournaments where id = $1`, [m.tournament_id])).rows[0];
+    const t = (
+      await c.query<{ pattern_id: string; format: string }>(`select pattern_id, format from tournaments where id = $1`, [m.tournament_id])
+    ).rows[0];
     const g = await c.query<{ id: string }>(
       `insert into games (owner_id, pattern_id, tournament_match_id) values ($1, $2, $3) returning id`,
       [me, t.pattern_id, matchId],
@@ -301,6 +326,7 @@ export async function matchGame(
         setup.release ? JSON.stringify(setup.release) : null,
       ],
     );
+    await setLanes(c, g.rows[0].id, matchConditions(m, t.format));
     return g.rows[0].id;
   });
 }

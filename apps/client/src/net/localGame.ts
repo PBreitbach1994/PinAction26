@@ -1,4 +1,4 @@
-import type { ShotRecord } from '@pinaction/core';
+import type { LanePrep, ShotRecord } from '@pinaction/core';
 import type { ClientPlayer } from '../game/session';
 
 /**
@@ -17,6 +17,8 @@ export interface LocalGame {
   lane?: number;
   /** Alternate between `lane` and `lane + 1` each frame. */
   pair?: boolean;
+  /** Wear on the lanes and the other bowlers sharing them (events; from the server). */
+  prep?: LanePrep | null;
 }
 
 const KEY = 'pinaction26.currentGame.v1';

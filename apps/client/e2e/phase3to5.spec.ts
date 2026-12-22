@@ -23,7 +23,7 @@ test('a bowler can carry two balls and switch between them', async ({ page }) =>
   await page.locator('.ball-card-head').first().click();
   await page.getByRole('button', { name: 'Add to bag' }).click();
   await expect(page.locator('.bag-ball')).toHaveCount(2);
-  await page.getByLabel('Lane').selectOption('7');
+  await page.getByLabel('Lane', { exact: true }).selectOption('7');
   await page.getByRole('button', { name: 'Start game' }).click();
   const picker = page.locator('.ball-picker button');
   await expect(picker).toHaveCount(2);
@@ -253,6 +253,7 @@ test('career shoes: rental to start, buy shoes from the shoe wall, add a sole', 
   const errors = await openGame(page, { user });
   await page.getByRole('button', { name: /Career/ }).click();
   await page.getByRole('button', { name: 'Start career' }).click();
+  await expect(page.locator('.career-head')).toBeVisible();
   const db = new pg.Client({
     connectionString: (process.env.TEST_DATABASE_URL ?? 'postgres://pinaction:test@localhost:5432/postgres').replace(
       /\/[^/]*$/,

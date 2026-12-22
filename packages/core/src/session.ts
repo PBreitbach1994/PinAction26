@@ -2,7 +2,18 @@ import { getBall } from './balls';
 import { getStyle, type Hand, type Release } from './bowler';
 import { applyBreakdown, cloneOilGrid, createOilGrid, FEET, getOilPattern, type OilGrid } from './oil';
 import { FT } from './units';
-import { addRoll, currentFrameIndex, isGameComplete, newGame, pinsForNextBall, strikeStreak, type PlayerGame, type Roll } from './scoring';
+import {
+  addRoll,
+  currentFrameIndex,
+  framesDone,
+  isGameComplete,
+  newGame,
+  pinsForNextBall,
+  strikeStreak,
+  type PlayerGame,
+  type Roll,
+} from './scoring';
+import { decodeOils, wearBefore, wearFrame, type LanePrep } from './traffic';
 import { LaneSim, type PinPlacement, type ShotResult } from './sim';
 
 export interface PlayerSetup {
@@ -106,14 +117,27 @@ export interface MatchOptions {
    * lane (f + i) % 2 of the pair, so alternate bowlers start on opposite lanes.
    */
   pair?: boolean;
+  /** What the lanes have been through already, and the other bowlers sharing them (events). */
+  prep?: LanePrep | null;
 }
+
+/** Wear waiting to be put on the lanes: a ball of ours, or the other bowlers' next frame. */
+type Wear = { lane: number; track: ShotRecord['track'] } | { othersFrame: number };
 
 export class Match {
   readonly players: PlayerState[];
   readonly patternId: string;
   readonly pair: boolean;
-  /** Each lane's oil: one lane, or the two lanes of a pair. */
-  readonly oils: OilGrid[];
+  private readonly lanes: OilGrid[];
+  private readonly prep: LanePrep | null;
+  /**
+   * Wear not applied yet. Oil is only worked out when someone looks at it, so
+   * rebuilding a game just for its scores (history, honors) costs nothing.
+   */
+  private wear: Wear[] = [];
+  private prepared = false;
+  /** Frames the other bowlers on the pair have finished. */
+  private othersFrames = 0;
   current = 0;
   /** Where the standing pins are before the next ball. */
   private leftovers: PinPlacement[] | null = null;
@@ -124,7 +148,29 @@ export class Match {
     this.patternId = patternId;
     this.pair = !!opts.pair;
     const fresh = createOilGrid(getOilPattern(patternId));
-    this.oils = this.pair ? [fresh, cloneOilGrid(fresh)] : [fresh];
+    this.lanes = this.pair ? [fresh, cloneOilGrid(fresh)] : [fresh];
+    this.prep = opts.prep ?? null;
+  }
+
+  /** The other bowlers sharing the lanes (events). */
+  get traffic() {
+    return this.prep?.traffic;
+  }
+
+  /** Each lane's oil now: one lane, or the two lanes of a pair. */
+  get oils(): OilGrid[] {
+    const traffic = this.prep?.traffic;
+    if (!this.prepared) {
+      this.prepared = true;
+      if (this.prep?.oil) decodeOils(this.prep.oil, this.lanes);
+      else if (traffic) wearBefore(this.lanes, traffic);
+    }
+    for (const w of this.wear) {
+      if ('track' in w) applyBreakdown(this.lanes[w.lane], w.track);
+      else if (traffic) wearFrame(this.lanes, traffic, traffic.gamesBefore, w.othersFrame, this.players.length);
+    }
+    this.wear = [];
+    return this.lanes;
   }
 
   /** Which lane of the pair the next ball is on (0 = the first lane; always 0 without a pair). */
@@ -180,7 +226,7 @@ export class Match {
 
     const lane = this.laneIndex();
     const roll = addRoll(player.game, before, result.standing, result.gutter);
-    applyBreakdown(this.oils[lane], result.track);
+    this.wear.push({ lane, track: result.track });
 
     const events: ShotEvent[] = [];
     const streak = strikeStreak(player.game);
@@ -203,7 +249,12 @@ export class Match {
     const frameNow = currentFrameIndex(player.game);
     const turnOver = frameNow !== frameIndex;
     this.leftovers = turnOver ? null : result.placements;
-    if (turnOver) this.advanceTurn();
+    if (turnOver) {
+      this.advanceTurn();
+      // Once everyone here has bowled the frame, the others on the pair bowl theirs.
+      const done = Math.min(...this.players.map((p) => framesDone(p.game)));
+      while (this.othersFrames < done) this.wear.push({ othersFrame: this.othersFrames++ });
+    }
 
     return { playerIndex: this.players.indexOf(player), frameIndex, roll, events, streak, turnOver, matchOver: this.isOver };
   }

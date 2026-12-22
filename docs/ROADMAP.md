@@ -23,6 +23,15 @@ Since the phases:
   control: hook comes from the ball and the line.
 - Choose the layout when buying a ball.
 - Five bowling centers (visual), chosen in Play; career events at their own.
+- The makers' whole current lineups are in the catalogue; new releases are
+  added by a weekly task following docs/CATALOGUE.md.
+- Bowling on a pair everywhere: left lane, then right, changing each frame,
+  with a separate aim for each lane.
+- Event lanes are shared with 4 to 6 bowlers who wear the oil too (two in a
+  stepladder final). Tournaments move to another worn pair each game; league
+  night stays on one pair and its oil carries over.
+- Live standings while you bowl, and the opponent's scoresheet in matches,
+  always frame for frame.
 
 Decisions so far:
 
@@ -38,7 +47,6 @@ Decisions so far:
 
 - Career opponents bowl visibly on the neighbouring lanes (today their
   games are simulated statistically from their averages).
-- Lane choice per career event (today each event game gets its own lane).
 - Ball "breakdown" over a season and oil absorption.
 
 ## Known issues and tuning work

@@ -1,6 +1,7 @@
 import type { Release } from '@pinaction/core';
-import { average, getOilPattern, handicap, matchPoints, roundRobin, teamEntry, type WeekEntry } from '@pinaction/core';
+import { average, getOilPattern, handicap, matchPoints, roundRobin, sharedConditions, teamEntry, type WeekEntry } from '@pinaction/core';
 import { transaction, type Db, type Pool } from './db';
+import { setLanes } from './lanes';
 import { HttpError } from './errors';
 
 const DAY = 86_400_000;
@@ -378,7 +379,7 @@ export async function leagueGame(
     await c.query('select pg_advisory_xact_lock(hashtext($1))', [`${id}:${me}`]);
     const mine = (
       await c.query<{ id: string; status: string }>(
-        `select id, status from games where league_id = $1 and league_week = $2 and owner_id = $3 and status <> 'abandoned'`,
+        `select id, status from games where league_id = $1 and league_week = $2 and owner_id = $3 and status <> 'abandoned' order by created_at`,
         [id, week, me],
       )
     ).rows;
@@ -401,6 +402,9 @@ export async function leagueGame(
         setup.release ? JSON.stringify(setup.release) : null,
       ],
     );
+    // League night: one pair all night, so the oil you left in your last game is still there.
+    const c0 = sharedConditions(`league:${id}:${week}`, { gamesBefore: mine.length });
+    await setLanes(c, g.rows[0].id, { ...c0, staysOnPair: mine.length > 0 }, mine.at(-1)?.id);
     return g.rows[0].id;
   });
 }

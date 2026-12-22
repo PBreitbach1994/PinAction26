@@ -10,6 +10,7 @@ import { navigate } from './nav';
 import { Results } from './Results';
 import { Scoreboard } from './Scoreboard';
 import { ChallengeBoard, ChallengeResults } from './ChallengeBoard';
+import { LiveField, OpponentRow } from './LiveField';
 import { ShotInfo } from './ShotInfo';
 import { OilMap } from './OilMap';
 import { useState } from 'preact/hooks';
@@ -38,7 +39,16 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
   return (
     <div class="hud" data-version={version}>
       <div class="hud-top">
-        {match ? <Scoreboard match={match} /> : <ChallengeBoard />}
+        {match ? (
+          <div class="hud-scores">
+            <Scoreboard match={match}>
+              <OpponentRow match={match} />
+            </Scoreboard>
+            <LiveField match={match} />
+          </div>
+        ) : (
+          <ChallengeBoard />
+        )}
         <div class="hud-buttons">
           <SaveChip show={!!match && !watching && !replay} />
           {watchers > 0 && (
@@ -63,7 +73,7 @@ export function Hud({ ctl, onAgain, againLabel }: { ctl: GameController; onAgain
           </button>
         </div>
       </div>
-      {showMap && <OilMap lanes={ctl.oilLanes()} version={version} onClose={() => setShowMap(false)} />}
+      {showMap && <OilMap lanes={ctl.oilLanes()} version={version} traffic={match?.traffic} onClose={() => setShowMap(false)} />}
       {game.notice.value && (
         <div class="notice" role="status">
           <span>{game.notice.value}</span>
